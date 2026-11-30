@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addDays, dateRange, dueState, formatDate, todayString } from './date';
 import { csvText, transactionsToCsv } from './csv';
 import { calculatePayoff } from './payoff';
@@ -57,7 +57,15 @@ describe('demo payoff plan', () => {
 });
 
 describe('session transport', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  // The APK build sets a server address for the whole job; these tests start without one.
+  beforeEach(() => {
+    vi.stubEnv('VITE_API_ORIGIN', '');
+    vi.stubEnv('VITE_API_URL', '');
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
 
   it('relies on the cookie when the API is same-origin', () => {
     vi.stubGlobal('window', { location: { origin: 'https://app.example', hostname: 'app.example' } });
