@@ -1,1 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#172b4d"/><rect x="12" y="12" width="40" height="40" rx="10" fill="#a8dcc5"/><g fill="none" stroke="#172b4d" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><path d="M26 46V19h8a8.5 8.5 0 0 1 0 17h-8"/><path d="M20 25h24M20 31h24"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><title>OneHarbor</title>
+<rect width="512" height="512" rx="116" fill="#172b4d"/>
+<g transform="translate(256 256) scale(1.2) translate(-256 -258)">
+<path d="M401 211A150 150 0 1 1 302 109" fill="none" stroke="#a8dcc5" stroke-width="48" stroke-linecap="round"/>
+<path d="M256 150V300H348Z" fill="#f6f8fa" stroke="#f6f8fa" stroke-width="14" stroke-linejoin="round"/>
+<path d="M188 336H334" stroke="#f6f8fa" stroke-width="30" stroke-linecap="round"/>
+</g></svg>

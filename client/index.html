@@ -7,13 +7,15 @@
   <meta name="description" content="OneHarbor — track income, expenses, bills, budgets, debts and savings goals in pesos, with an AI financial advisor." />
   <title>OneHarbor — Personal Finance Tracker</title>
   <link rel="stylesheet" href="/src/css/index.css" />
+  <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon-180.png" />
 </head>
 <body>
   <div id="app" class="app">
     <!-- Side rail (wide screens) -->
     <nav id="sidebar" class="sidebar" aria-label="Main">
-      <div class="brand"><span class="brand-mark">₱</span> OneHarbor</div>
+      <div class="brand"><img class="brand-logo" src="/oneharbor-logo-horizontal-dark.svg" alt="OneHarbor" width="170" height="32" /></div>
       <ul class="nav-links">
         <li><a href="#dashboard" class="side-link nav-link active" data-page="dashboard"><span data-icon="overview"></span>Overview</a></li>
         <li><a href="#transactions" class="side-link nav-link" data-page="transactions"><span data-icon="activity"></span>Transactions</a></li>
@@ -32,7 +34,7 @@
 
     <!-- Top bar (narrow screens) -->
     <header class="topbar">
-      <div class="brand"><span class="brand-mark">₱</span> OneHarbor</div>
+      <div class="brand"><img class="brand-logo" src="/oneharbor-logo-horizontal-dark.svg" alt="OneHarbor" width="170" height="32" /></div>
       <button type="button" class="icon-btn" data-open-calculator aria-label="Open calculator"><span data-icon="calculator" data-size="20"></span></button>
     </header>
 

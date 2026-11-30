@@ -93,6 +93,16 @@ The signed APK is attached to the release, and this link always gives the newest
 
 Android asks users to allow installs from their browser the first time. Publishing on Google Play is a separate process and needs an app bundle (`./gradlew bundleRelease`).
 
+### Update notices
+
+When the app opens, or returns to the front after an hour, it asks GitHub for the latest release. If that release has a higher version than the installed app, a card appears with an **Update** button that opens the APK download in the phone's browser.
+
+To send an update, push a higher version tag (`v1.1.0` after `v1.0.0`).
+
+- Only signed releases are offered. Pre-releases and `dev-` test builds are ignored, and test builds never show the notice.
+- This is a notice inside the app, not a push notification: nothing appears while the app is closed.
+- The repository must stay public. Its address is set in `client/src/ts/update-notice.ts`.
+
 ### Build it on your own machine
 
 Needs Android Studio (with JDK 21).

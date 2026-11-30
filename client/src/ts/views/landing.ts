@@ -21,7 +21,7 @@ export function renderLandingScreen(handlers: LandingHandlers): void {
   app.innerHTML = `
     <div class="welcome">
       <section class="welcome-brand">
-        <div class="brand"><span class="brand-mark">₱</span> OneHarbor</div>
+        <div class="brand"><img class="brand-logo" src="/oneharbor-logo-horizontal-dark.svg" alt="OneHarbor" width="170" height="32" /></div>
         <div>
           <h1 class="welcome-title">Know where your money goes.</h1>
           <p class="welcome-lede">Income, bills, budgets, debts and savings in pesos, in one place that is yours alone.</p>

@@ -9,7 +9,7 @@ export function renderLoginScreen(onSuccess: (user: User) => void, initialTab: '
   app.innerHTML = `
     <div class="welcome">
       <section class="welcome-brand">
-        <div class="brand"><span class="brand-mark">₱</span> OneHarbor</div>
+        <div class="brand"><img class="brand-logo" src="/oneharbor-logo-horizontal-dark.svg" alt="OneHarbor" width="170" height="32" /></div>
         <div>
           <h1 class="welcome-title">Your money, in order.</h1>
           <p class="welcome-lede">Sign in to see your balances, upcoming bills and goals.</p>

@@ -47,6 +47,7 @@ client/
     api.ts / auth.ts       fetch wrapper and session
     config.ts              API address and cookie-vs-token choice
     platform.ts            Android back button and file saving
+    update-notice.ts       Android "update available" card
     views/                 one module per page
     utils/                 DOM-free logic (dates, CSV, payoff, calculator)
     demo/                  in-browser mock of the API
@@ -77,6 +78,7 @@ api/index.ts               Vercel Function wrapping the Express app
 - **Health score (0–100)** — over the last 90 days: savings rate (40 points, full at 20%), monthly debt payments against income (30, none at 40%), overdue bills (15) and months of spending covered by money kept (15, full at 3). A debt with no minimum payment counts 5% of its balance a month. With no income in the period there is no score.
 - **Advisor** — Gemini chat with the user's figures as context. History shows the newest 50 messages. Limited to 20 messages per account per 10 minutes.
 - **Demo mode** — every feature on sample data in the browser, with no server calls.
+- **Update notice (Android)** — compares the installed version with the latest GitHub release and links to its APK. See the [README](../README.md#update-notices).
 
 ---
 

@@ -15,6 +15,7 @@ import { initCalculator } from './calculator.js';
 import { isDemoMode, enterDemoMode, exitDemoMode } from './demo/demo-state.js';
 import { escapeHtml } from './utils/sanitize.js';
 import { setupNativeShell } from './platform.js';
+import { watchForUpdates } from './update-notice.js';
 import { hydrateIcons, icon, IconName } from './icons.js';
 
 // Global Toast utility
@@ -111,6 +112,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Hide the empty shell while the session is being checked.
   if (app) app.innerHTML = '';
   void setupNativeShell();
+  void watchForUpdates();
 
   const startApp = (demo: boolean, user?: User) => {
     if (app) app.innerHTML = appShellHTML;
