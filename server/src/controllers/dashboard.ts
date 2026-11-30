@@ -1,14 +1,14 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
+import { getToday, monthYearOf } from '../utils/dates';
 
 const CHART_COLORS = ['#7c5cfc','#34d399','#f59e0b','#ef4444','#3b82f6','#ec4899','#8b5cf6','#14b8a6','#f97316','#6366f1','#a855f7','#06b6d4'];
 
 export async function getDashboardSummary(req: Request, res: Response) {
   try {
     const userId = req.user?.id;
-    const now = new Date();
-    const month = now.getMonth() + 1;
-    const year = now.getFullYear();
+    const today = getToday(req);
+    const { month, year } = monthYearOf(today);
 
     const uClause = userId ? 'user_id = $1' : '1=1';
     const uClauseT = userId ? 't.user_id = $1' : '1=1';
@@ -45,9 +45,9 @@ export async function getDashboardSummary(req: Request, res: Response) {
     const rollingIncome = await pool.query(`
       SELECT COALESCE(SUM(amount), 0) AS total
       FROM transactions
-      WHERE type = 'income' AND date >= CURRENT_DATE - INTERVAL '30 days'
+      WHERE type = 'income' AND date >= $2::date - 30 AND date <= $2::date
         AND ${uClause}
-    `, uParams);
+    `, [userId, today]);
     const budgetIncome = parseFloat(rollingIncome.rows[0].total);
 
     // Spending by category (this month)
@@ -65,9 +65,10 @@ export async function getDashboardSummary(req: Request, res: Response) {
     // Monthly trend (last 6 months)
     const trend = await pool.query(`
       SELECT TO_CHAR(date, 'YYYY-MM') as month, type, COALESCE(SUM(amount), 0) as total
-      FROM transactions WHERE date >= (CURRENT_DATE - INTERVAL '6 months') AND ${uClause}
+      FROM transactions
+      WHERE date >= date_trunc('month', $2::date) - INTERVAL '5 months' AND ${uClause}
       GROUP BY TO_CHAR(date, 'YYYY-MM'), type ORDER BY month
-    `, uParams);
+    `, [userId, today]);
     const trendMap: Record<string, { income: number; expenses: number }> = {};
     trend.rows.forEach((r: any) => {
       if (!trendMap[r.month]) trendMap[r.month] = { income: 0, expenses: 0 };
@@ -154,13 +155,7 @@ export async function getCategories(req: Request, res: Response) {
     const result = await pool.query(query, params);
     res.json(result.rows);
   } catch (err: any) {
-    console.error('Database query failed, returning mock categories for UI preview:', err.message);
-    const mockCategories = [
-      { id: 1, name: 'Salary', icon: '💼', type: 'income' },
-      { id: 2, name: 'Rent', icon: '🏠', type: 'expense' },
-      { id: 3, name: 'Groceries', icon: '🛒', type: 'expense' },
-      { id: 4, name: 'Entertainment', icon: '🎬', type: 'expense' }
-    ];
-    res.json(mockCategories);
+    console.error('Error fetching categories:', err.message);
+    res.status(500).json({ error: 'Failed to fetch categories' });
   }
 }

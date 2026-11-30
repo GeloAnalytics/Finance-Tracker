@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { PoolClient } from 'pg';
 import pool from './connection';
 
 /**
@@ -14,6 +15,12 @@ import pool from './connection';
 export async function initializeDatabase(): Promise<void> {
   const client = await pool.connect();
   try {
+    // One transaction with an advisory lock: concurrent cold starts take turns,
+    // and a failure leaves nothing half-applied. The lock is transaction-scoped
+    // so it also works through a transaction-mode connection pooler.
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(727274)');
+
     // ── 1. Connectivity test ────────────────────────────────────────
     const result = await client.query('SELECT NOW() as now');
     console.log(`📦 Database connected at ${result.rows[0].now}`);
@@ -183,34 +190,45 @@ export async function initializeDatabase(): Promise<void> {
       }
     }
 
+    // Link a paid bill to the expense it created, so reopening it can undo it.
+    await client.query(
+      'ALTER TABLE bills_and_items ADD COLUMN IF NOT EXISTS paid_transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL'
+    );
+
     // Optional deployment bootstrap for the developer/support account. The
     // password is supplied only as a bcrypt hash through the environment.
     const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
     const adminHash = process.env.ADMIN_PASSWORD_HASH;
     const adminUsername = process.env.ADMIN_USERNAME?.trim() || 'developer';
     if (adminEmail && adminHash) {
-      const existingAdmin = await client.query('SELECT id FROM users WHERE LOWER(email) = $1', [adminEmail]);
-      let adminId: number;
+      const existingAdmin = await client.query('SELECT id, role FROM users WHERE LOWER(email) = $1', [adminEmail]);
+      let adminId: number | null = null;
       if (existingAdmin.rows.length > 0) {
-        adminId = existingAdmin.rows[0].id;
-        await client.query(
-          "UPDATE users SET role = 'admin', is_active = TRUE, updated_at = NOW() WHERE id = $1",
-          [adminId]
-        );
+        // Never promote an ordinary account just because its email matches:
+        // anyone could have registered it. Use `npm run promote-user`.
+        if (existingAdmin.rows[0].role === 'admin') {
+          adminId = existingAdmin.rows[0].id;
+          await client.query('UPDATE users SET is_active = TRUE, updated_at = NOW() WHERE id = $1', [adminId]);
+        } else {
+          console.warn('⚠️  ADMIN_EMAIL belongs to a non-admin account; not promoting it automatically. Run: npm run promote-user -- <email>');
+        }
       } else {
         const insertedAdmin = await client.query(
-          "INSERT INTO users (username, email, password_hash, role) VALUES ($1, $2, $3, 'admin') RETURNING id",
+          "INSERT INTO users (username, email, password_hash, role) VALUES ($1, $2, $3, 'admin') ON CONFLICT DO NOTHING RETURNING id",
           [adminUsername, adminEmail, adminHash]
         );
-        adminId = insertedAdmin.rows[0].id;
+        adminId = insertedAdmin.rows[0]?.id ?? null;
+        if (adminId === null) console.warn('⚠️  ADMIN_USERNAME is already taken; administrator account not created.');
       }
       // Older single-user deployments have rows with no owner. Claim those
       // rows for the explicitly configured developer account once, so they
       // remain available to support without becoming visible to new users.
-      for (const table of ['transactions', 'budgets', 'debts', 'savings_goals', 'bills_and_items', 'user_budget_allocations', 'chat_messages']) {
-        await client.query(`UPDATE ${table} SET user_id = $1 WHERE user_id IS NULL`, [adminId]);
+      if (adminId !== null) {
+        for (const table of ['transactions', 'budgets', 'debts', 'savings_goals', 'bills_and_items', 'user_budget_allocations', 'chat_messages']) {
+          await client.query(`UPDATE ${table} SET user_id = $1 WHERE user_id IS NULL`, [adminId]);
+        }
+        console.log('✅ Administrator account ensured');
       }
-      console.log(`✅ Administrator account ensured for ${adminEmail}`);
     }
 
     // ── 3. Seed categories if empty ─────────────────────────────────
@@ -245,8 +263,11 @@ export async function initializeDatabase(): Promise<void> {
         // Savings (20%)
         { name: 'Emergency Fund', icon: '🆘', type: 'expense', budget_group: 'savings' },
         { name: 'Investments', icon: '📈', type: 'expense', budget_group: 'savings' },
-        { name: 'Debt Payment', icon: '💳', type: 'expense', budget_group: 'savings' },
         { name: 'Savings', icon: '🏦', type: 'expense', budget_group: 'savings' },
+
+        // Optional groups
+        { name: 'Debt Payment', icon: '💳', type: 'expense', budget_group: 'debt_payments' },
+        { name: 'Tithes & Giving', icon: '🙏', type: 'expense', budget_group: 'tithes' },
       ];
 
       for (const cat of categories) {
@@ -258,10 +279,41 @@ export async function initializeDatabase(): Promise<void> {
       console.log(`✅ Seeded ${categories.length} categories`);
     } else {
       console.log(`ℹ️  Categories already exist (${existing.rows[0].count} found)`);
+      await upgradeCategories(client);
     }
 
+    await client.query('COMMIT');
+
     console.log('🎉 Database initialization complete!');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
   } finally {
     client.release();
   }
+}
+
+// Databases seeded before the tithes / debt payment groups were usable.
+// Mirrors migrations/1786181568316.
+async function upgradeCategories(client: PoolClient): Promise<void> {
+  await client.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'categories'::regclass AND pg_get_constraintdef(oid) LIKE '%debt_payments%'
+      ) THEN
+        ALTER TABLE categories DROP CONSTRAINT IF EXISTS categories_budget_group_check;
+        ALTER TABLE categories ALTER COLUMN budget_group TYPE VARCHAR(30);
+        ALTER TABLE categories ADD CONSTRAINT categories_budget_group_check
+          CHECK (budget_group IN ('needs', 'wants', 'tithes', 'savings', 'debt_payments'));
+      END IF;
+    END $$;
+  `);
+  await client.query("UPDATE categories SET budget_group = 'debt_payments' WHERE name = 'Debt Payment' AND budget_group = 'savings'");
+  await client.query(`
+    INSERT INTO categories (name, icon, type, budget_group)
+    SELECT 'Tithes & Giving', '🙏', 'expense', 'tithes'
+    WHERE NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Tithes & Giving')
+  `);
 }

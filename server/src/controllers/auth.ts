@@ -30,12 +30,25 @@ export async function register(req: Request, res: Response) {
   if (!email || typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || email.trim().length > 255) {
     return res.status(400).json({ error: 'Valid email is required' });
   }
-  if (!password || typeof password !== 'string' || password.length < 6) {
-    return res.status(400).json({ error: 'Password must be at least 6 characters long' });
+  if (!password || typeof password !== 'string' || password.length < 8) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters long' });
   }
 
   const cleanUsername = username.trim();
   const cleanEmail = email.trim().toLowerCase();
+
+  // The configured developer account is created at startup; nobody else may
+  // claim its email or username first.
+  const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  if (adminEmail) {
+    if (cleanEmail === adminEmail) {
+      return res.status(400).json({ error: 'Email is already registered' });
+    }
+    const adminUsername = (process.env.ADMIN_USERNAME?.trim() || 'developer').toLowerCase();
+    if (cleanUsername.toLowerCase() === adminUsername) {
+      return res.status(400).json({ error: 'Username is already taken' });
+    }
+  }
 
   try {
     const existing = await pool.query(
@@ -92,15 +105,11 @@ export async function login(req: Request, res: Response) {
     return res.status(400).json({ error: 'Password is required' });
   }
 
-  // The legacy owner-login toggle submits only a password. In production,
-  // resolve that request only to the explicitly configured administrator;
-  // local development gets the seeded owner account created by db/init.ts.
+  // A password alone only works for the seeded local development account. A
+  // deployed server always needs to be told which account is signing in.
+  const isLocalDev = process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test';
   const loginId = (
-    identifier || email || username ||
-    (process.env.ADMIN_EMAIL ||
-      (process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test'
-        ? 'owner@financewise.local'
-        : ''))
+    identifier || email || username || (isLocalDev ? 'owner@financewise.local' : '')
   ).trim();
 
   let user: { id: number; username: string; email: string; password_hash?: string; role?: 'user' | 'admin' } | null = null;

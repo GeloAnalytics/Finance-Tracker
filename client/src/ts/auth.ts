@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
-// FinanceWise — Auth session helpers
+// OneHarbor — Auth session helpers
 
-import { getApiBase } from './config.js';
+import { getApiBase, usesBearerToken } from './config.js';
 
 const BASE = getApiBase();
 const TOKEN_KEY = 'fw_token';
@@ -9,7 +9,7 @@ const TOKEN_KEY = 'fw_token';
 function apiConnectionError(): Error {
   const target = BASE.startsWith('/') ? 'the local API server on port 3001' : BASE;
   return new Error(
-    `Unable to connect to FinanceWise API (${target}). `
+    `Unable to connect to OneHarbor API (${target}). `
     + 'Start the server with "cd server && npm run dev", or verify the deployed API URL and CORS settings.'
   );
 }
@@ -27,6 +27,10 @@ async function authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
 
 export function getAuthToken(): string | null {
   try {
+    if (!usesBearerToken(BASE)) {
+      localStorage.removeItem(TOKEN_KEY); // left over from earlier releases
+      return null;
+    }
     return localStorage.getItem(TOKEN_KEY);
   } catch {
     return null;
@@ -35,7 +39,7 @@ export function getAuthToken(): string | null {
 
 export function setAuthToken(token: string | null): void {
   try {
-    if (token) {
+    if (token && usesBearerToken(BASE)) {
       localStorage.setItem(TOKEN_KEY, token);
     } else {
       localStorage.removeItem(TOKEN_KEY);

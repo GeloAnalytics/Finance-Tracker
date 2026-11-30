@@ -2,80 +2,79 @@ import { api } from '../api.js';
 import { showToast } from '../main.js';
 import { escapeHtml } from '../utils/sanitize.js';
 import type { Debt } from '../types.js';
+import { icon } from '../icons.js';
+import { peso } from '../utils/format.js';
 
 export const renderDebts = async () => {
   const container = document.getElementById('page-container');
   if (!container) return;
 
   container.innerHTML = `
-    <div class="page-header animate-in stagger-1">
+    <div class="page-header">
       <div>
-        <h2 class="page-title">Debt Payoff Tracker</h2>
-        <p class="page-subtitle">Visualize your journey to becoming debt-free.</p>
+        <h2 class="page-title">Debts</h2>
+        <p class="page-subtitle">What you owe, and a plan to clear it.</p>
       </div>
-      <button class="btn btn-primary" id="btn-new-debt">
-        + Add Debt
-      </button>
+      <button type="button" class="btn btn-primary" id="btn-new-debt">${icon('add')}Add debt</button>
     </div>
 
-    <div class="debt-stats-grid animate-in stagger-2">
-      <div class="glass-card stat-card debt">
-        <div class="stat-icon">💳</div>
-        <div class="stat-label">Total Debt</div>
-        <div class="stat-value" id="debt-total">Loading...</div>
-      </div>
-      <div class="glass-card stat-card balance">
-        <h3 style="margin-bottom: var(--space-md); font-size: var(--font-base); text-transform: uppercase; letter-spacing: 1px;">Payoff Strategy</h3>
-        <div style="display: flex; gap: var(--space-md); margin-bottom: var(--space-md); flex-wrap: wrap;">
-          <select class="form-select" id="payoff-method" style="flex: 1; min-width: 180px;">
-            <option value="snowball">Snowball Method (Smallest Balance First)</option>
-            <option value="avalanche">Avalanche Method (Highest Interest First)</option>
-          </select>
-          <button class="btn btn-ghost" id="btn-calc-payoff">Calculate Plan</button>
+    <div class="split">
+      <section class="balance-card" style="grid-template-columns: minmax(0, 1fr);">
+        <div>
+          <div class="label">Total debt</div>
+          <div class="balance-figure" id="debt-total">…</div>
         </div>
-        <div id="payoff-result" style="font-size: var(--font-sm); color: var(--text-primary); margin-top: var(--space-md);"></div>
-      </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h3>Payoff plan</h3></div>
+        <div class="toolbar">
+          <select class="form-select" id="payoff-method" aria-label="Payoff method" style="flex: 1 1 200px;">
+            <option value="snowball">Snowball: smallest balance first</option>
+            <option value="avalanche">Avalanche: highest interest first</option>
+          </select>
+          <button type="button" class="btn btn-secondary" id="btn-calc-payoff">Calculate plan</button>
+        </div>
+        <div id="payoff-result" class="muted">Pick a method to see how long it takes.</div>
+      </section>
     </div>
 
-    <div class="glass-card animate-in stagger-3" style="margin-top: var(--space-xl);">
-      <h3 style="margin-bottom: var(--space-xl);">Your Debts</h3>
-      <div id="debt-list" style="display: flex; flex-direction: column; gap: var(--space-md);">
-        <div class="empty-state">Loading debts...</div>
-      </div>
-    </div>
+    <section class="card">
+      <div class="card-head"><h3>Your debts</h3></div>
+      <div id="debt-list" class="rows"><div class="empty-state">Loading debts…</div></div>
+    </section>
   `;
 
   // Append Modal HTML to body
   document.getElementById('debt-modal')?.remove();
   document.body.insertAdjacentHTML('beforeend', `
     <div class="modal-overlay hidden" id="debt-modal">
-      <div class="modal-content">
+      <div class="modal-content" role="dialog" aria-labelledby="debt-modal-title">
         <div class="modal-header">
-          <h3 class="modal-title" id="debt-modal-title">Add New Debt</h3>
-          <button class="modal-close" id="btn-close-debt-modal">&times;</button>
+          <h3 class="modal-title" id="debt-modal-title">Add debt</h3>
+          <button type="button" class="icon-btn" id="btn-close-debt-modal" aria-label="Close">${icon('close')}</button>
         </div>
-        <form id="debt-form" style="padding: var(--space-lg); display: flex; flex-direction: column; gap: var(--space-md);">
+        <form id="debt-form" class="modal-body">
           <div class="form-group">
-            <label class="form-label" for="debt-name">Debt Name</label>
-            <input type="text" id="debt-name" class="form-input" placeholder="e.g. Car Loan, Credit Card" required>
+            <label class="form-label" for="debt-name">Debt name</label>
+            <input type="text" id="debt-name" class="form-input" placeholder="e.g. Car loan, credit card" required>
           </div>
           <div class="form-group">
-            <label class="form-label" for="debt-balance">Current Balance (₱)</label>
-            <input type="number" id="debt-balance" class="form-input" step="0.01" min="0.01" placeholder="0.00" required>
+            <label class="form-label" for="debt-balance">Current balance (₱)</label>
+            <input type="number" inputmode="decimal" id="debt-balance" class="form-input" step="0.01" min="0" placeholder="0.00" required>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label" for="debt-interest">Interest Rate (%)</label>
-              <input type="number" id="debt-interest" class="form-input" step="0.01" min="0" placeholder="0.00" required>
+              <label class="form-label" for="debt-interest">Interest per year (%)</label>
+              <input type="number" inputmode="decimal" id="debt-interest" class="form-input" step="0.01" min="0" placeholder="0.00" required>
             </div>
             <div class="form-group">
-              <label class="form-label" for="debt-minimum">Minimum Payment (₱)</label>
-              <input type="number" id="debt-minimum" class="form-input" step="0.01" min="0" placeholder="0.00" required>
+              <label class="form-label" for="debt-minimum">Minimum payment (₱)</label>
+              <input type="number" inputmode="decimal" id="debt-minimum" class="form-input" step="0.01" min="0" placeholder="0.00" required>
             </div>
           </div>
-          <div style="display: flex; justify-content: flex-end; gap: var(--space-md); margin-top: var(--space-md);">
+          <div class="form-actions">
             <button type="button" class="btn btn-ghost" id="btn-cancel-debt-modal">Cancel</button>
-            <button type="submit" class="btn btn-primary" id="btn-save-debt">Save Debt</button>
+            <button type="submit" class="btn btn-primary" id="btn-save-debt">Save debt</button>
           </div>
         </form>
       </div>
@@ -95,7 +94,7 @@ export const renderDebts = async () => {
       if (!list || !totalEl) return;
 
       if (debtsCache.length === 0) {
-        list.innerHTML = '<div class="empty-state">No debts recorded. Great job! 🎉</div>';
+        list.innerHTML = '<div class="empty-state">No debts recorded.</div>';
         totalEl.textContent = '₱0.00';
         return;
       }
@@ -107,25 +106,25 @@ export const renderDebts = async () => {
         const balance  = d.current_balance || 0;
         const interest = d.interest_rate   || 0;
         const minimum  = d.minimum_payment || 0;
+        const paid = d.total_amount > 0 ? Math.max(0, Math.min(100, (1 - balance / d.total_amount) * 100)) : 0;
         return `
-          <div class="glass-card" style="display: flex; justify-content: space-between; align-items: center; gap: var(--space-md); flex-wrap: wrap;">
-            <div>
-              <h4 style="font-size: var(--font-lg); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">${escapeHtml(d.name)}</h4>
-              <div style="font-size: var(--font-xs); color: var(--text-muted); margin-top: 4px;">
-                Interest: <span style="color: var(--expense-color, #ef4444); font-weight: 600;">${interest.toFixed(2)}%</span>
-                &nbsp;|&nbsp; Min. Payment: ₱${minimum.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+          <div class="meter">
+            <div class="meter-head">
+              <div>
+                <div class="row-title">${escapeHtml(d.name)} ${balance === 0 ? '<span class="badge badge-positive">Paid off</span>' : ''}</div>
+                <div class="row-meta">
+                  <span>${interest.toFixed(2)}% a year</span>
+                  <span>Minimum ${peso(minimum)}</span>
+                  <span>${paid.toFixed(0)}% of ${peso(d.total_amount)} paid</span>
+                </div>
+              </div>
+              <div class="row-end">
+                <span class="stat-value">${peso(balance)}</span>
+                <button type="button" class="icon-btn btn-edit-debt" data-id="${d.id}" aria-label="Edit debt" title="Edit">${icon('edit')}</button>
+                <button type="button" class="icon-btn danger btn-delete-debt" data-id="${d.id}" aria-label="Delete debt" title="Delete">${icon('trash')}</button>
               </div>
             </div>
-            <div style="display: flex; align-items: center; gap: var(--space-lg);">
-              <div style="text-align: right;">
-                <div style="font-size: var(--font-xs); color: var(--text-muted); text-transform: uppercase;">Balance</div>
-                <div style="font-size: var(--font-xl); font-weight: 800; color: var(--text-primary); letter-spacing: -0.5px;">₱${balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
-              </div>
-              <div style="display: flex; gap: var(--space-xs);">
-                <button class="btn btn-icon btn-ghost btn-edit-debt" data-id="${d.id}" title="Edit debt">✏️</button>
-                <button class="btn btn-icon btn-ghost btn-delete-debt" data-id="${d.id}" title="Delete debt" style="color: var(--expense-color, #ef4444);">🗑️</button>
-              </div>
-            </div>
+            <div class="progress"><span class="good" style="width: ${paid}%;"></span></div>
           </div>
         `;
       }).join('');
@@ -170,17 +169,23 @@ export const renderDebts = async () => {
 
     calcBtn.disabled = true;
     calcBtn.textContent = 'Calculating...';
-    res.innerHTML = '<span style="color: var(--text-muted);">Calculating...</span>';
+    res.innerHTML = '<span class="muted">Calculating…</span>';
 
     try {
       const plan = await api.getPayoffPlan(method);
-      const interest = isNaN(plan.total_interest) ? '0.00' : plan.total_interest.toLocaleString('en-US', { minimumFractionDigits: 2 });
-      res.innerHTML = `Using the <strong>${escapeHtml(method)}</strong> method, you can be debt-free in <strong>${escapeHtml(plan.total_months ?? '?')} months</strong>. Total interest paid: <strong>₱${interest}</strong>.`;
+      if (plan.order.length === 0) {
+        res.innerHTML = '<span class="muted">No active debts to calculate. Add a debt first.</span>';
+      } else if (!plan.payable) {
+        res.innerHTML = '<span class="negative">At these minimum payments your debts will not be cleared within 30 years. Raise a minimum payment and calculate again.</span>';
+      } else {
+        const interest = plan.total_interest.toLocaleString('en-US', { minimumFractionDigits: 2 });
+        res.innerHTML = `Using the <strong>${escapeHtml(method)}</strong> method, you can be debt-free in <strong>${escapeHtml(plan.total_months)} months</strong>. Total interest paid: <strong>₱${interest}</strong>.`;
+      }
     } catch {
-      res.innerHTML = '<span style="color: var(--text-muted); text-transform: uppercase;">No active debts to calculate. Add a debt first.</span>';
+      res.innerHTML = '<span class="negative">Could not calculate a plan. Please try again.</span>';
     } finally {
       calcBtn.disabled = false;
-      calcBtn.textContent = 'Calculate Plan';
+      calcBtn.textContent = 'Calculate plan';
     }
   });
 
@@ -191,8 +196,8 @@ export const renderDebts = async () => {
 
   const openModal = (debt?: Debt) => {
     editingDebtId = debt?.id ?? null;
-    if (modalTitle) modalTitle.textContent = debt ? 'Edit Debt' : 'Add New Debt';
-    if (saveBtn) saveBtn.textContent = debt ? 'Update Debt' : 'Save Debt';
+    if (modalTitle) modalTitle.textContent = debt ? 'Edit debt' : 'Add debt';
+    if (saveBtn) saveBtn.textContent = debt ? 'Update debt' : 'Save debt';
 
     const nameInput = document.getElementById('debt-name') as HTMLInputElement;
     const balanceInput = document.getElementById('debt-balance') as HTMLInputElement;
@@ -233,7 +238,11 @@ export const renderDebts = async () => {
     const minimumVal = parseFloat((document.getElementById('debt-minimum') as HTMLInputElement).value);
 
     if (!nameVal) { showToast('Please enter a debt name', 'error'); return; }
-    if (isNaN(balanceVal) || balanceVal <= 0) { showToast('Balance must be greater than ₱0', 'error'); return; }
+    // A new debt needs a balance; an existing one can be paid down to zero.
+    if (isNaN(balanceVal) || balanceVal < 0 || (editingDebtId === null && balanceVal === 0)) {
+      showToast('Balance must be greater than ₱0', 'error');
+      return;
+    }
     if (isNaN(interestVal) || interestVal < 0) { showToast('Interest rate must be 0% or more', 'error'); return; }
     if (isNaN(minimumVal) || minimumVal < 0) { showToast('Minimum payment must be ₱0 or more', 'error'); return; }
 
@@ -243,12 +252,15 @@ export const renderDebts = async () => {
 
     try {
       if (editingDebtId !== null) {
+        const existing = debtsCache.find(d => d.id === editingDebtId);
         await api.updateDebt(editingDebtId, {
           name: nameVal,
           current_balance: balanceVal,
-          total_amount: balanceVal,
+          // Keep the original amount unless the debt has grown past it.
+          ...(existing && balanceVal > existing.total_amount ? { total_amount: balanceVal } : {}),
           interest_rate: interestVal,
           minimum_payment: minimumVal,
+          is_active: balanceVal > 0,
         });
         showToast('Debt updated successfully!', 'success');
       } else {
@@ -267,7 +279,7 @@ export const renderDebts = async () => {
       showToast(err.message || 'Failed to save debt', 'error');
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = editingDebtId ? 'Update Debt' : 'Save Debt';
+      submitBtn.textContent = editingDebtId ? 'Update debt' : 'Save debt';
     }
   });
 

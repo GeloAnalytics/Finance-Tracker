@@ -1,6 +1,11 @@
 import { api } from '../api.js';
 import { showToast } from '../main.js';
 import { escapeHtml } from '../utils/sanitize.js';
+import { dateRange, parseDate, todayString } from '../utils/date.js';
+import { transactionsToCsv } from '../utils/csv.js';
+import { saveTextFile } from '../platform.js';
+import { icon } from '../icons.js';
+import { peso } from '../utils/format.js';
 import type { Transaction, Category } from '../types.js';
 
 export const renderTransactions = async () => {
@@ -8,61 +13,41 @@ export const renderTransactions = async () => {
   if (!container) return;
 
   container.innerHTML = `
-    <div class="page-header animate-in stagger-1">
+    <div class="page-header">
       <div>
         <h2 class="page-title">Transactions</h2>
-        <p class="page-subtitle">Track, filter, and manage your income and expenses.</p>
+        <p class="page-subtitle">Everything coming in and going out.</p>
       </div>
-      <div style="display: flex; gap: var(--space-sm); flex-wrap: wrap;">
-        <button class="btn btn-ghost" id="btn-export-csv" title="Export to CSV file">
-          📥 Export CSV
-        </button>
-        <button class="btn btn-primary" id="btn-new-tx">
-          + Add Transaction
-        </button>
+      <div class="actions">
+        <button type="button" class="btn btn-secondary" id="btn-export-csv">${icon('download')}Export CSV</button>
+        <button type="button" class="btn btn-primary" id="btn-new-tx">${icon('add')}Add transaction</button>
       </div>
     </div>
 
-    <div class="glass-card animate-in stagger-2">
-      <div style="display: flex; gap: var(--space-md); margin-bottom: var(--space-lg); flex-wrap: wrap; align-items: center;">
-        <input type="text" class="form-input" placeholder="Search description or category..." id="tx-search" style="flex: 1; min-width: 220px;">
-        <select class="form-select" id="tx-filter-type" style="min-width: 140px;">
-          <option value="">All Types</option>
+    <div class="card">
+      <div class="toolbar">
+        <input type="search" class="form-input" placeholder="Search description or category" id="tx-search" aria-label="Search">
+        <select class="form-select" id="tx-filter-type" aria-label="Type">
+          <option value="">All types</option>
           <option value="income">Income</option>
           <option value="expense">Expense</option>
         </select>
-        <select class="form-select" id="tx-filter-date" style="min-width: 150px;">
-          <option value="">All Time</option>
-          <option value="current_month">This Month</option>
-          <option value="last_30">Last 30 Days</option>
-          <option value="last_90">Last 90 Days</option>
+        <select class="form-select" id="tx-filter-date" aria-label="Period">
+          <option value="">All time</option>
+          <option value="current_month">This month</option>
+          <option value="last_30">Last 30 days</option>
+          <option value="last_90">Last 90 days</option>
         </select>
       </div>
 
-      <div class="table-wrapper">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Description</th>
-              <th>Category</th>
-              <th>Amount</th>
-              <th style="text-align: right;">Actions</th>
-            </tr>
-          </thead>
-          <tbody id="tx-list">
-            <tr><td colspan="5" class="empty-state">Loading...</td></tr>
-          </tbody>
-        </table>
-      </div>
+      <div id="tx-list" class="rows"><div class="empty-state">Loading…</div></div>
 
-      <!-- Pagination controls -->
-      <div id="tx-pagination" style="display: flex; justify-content: space-between; align-items: center; margin-top: var(--space-lg); padding-top: var(--space-md); border-top: 1px solid var(--border-subtle); font-size: var(--font-sm); color: var(--text-muted);">
+      <div id="tx-pagination" class="pager">
         <span id="tx-count-label">Showing 0 of 0</span>
-        <div style="display: flex; gap: var(--space-sm); align-items: center;">
-          <button class="btn btn-ghost btn-sm" id="btn-prev-page" disabled>&larr; Previous</button>
-          <span id="tx-page-label" style="font-weight: 600; color: var(--text-primary);">Page 1</span>
-          <button class="btn btn-ghost btn-sm" id="btn-next-page" disabled>Next &rarr;</button>
+        <div class="actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-prev-page" disabled>Previous</button>
+          <span id="tx-page-label" class="amount">Page 1</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-next-page" disabled>Next</button>
         </div>
       </div>
     </div>
@@ -72,12 +57,16 @@ export const renderTransactions = async () => {
   document.getElementById('tx-modal')?.remove();
   document.body.insertAdjacentHTML('beforeend', `
     <div id="tx-modal" class="modal-overlay hidden">
-      <div class="modal-content">
+      <div class="modal-content" role="dialog" aria-labelledby="tx-modal-title">
         <div class="modal-header">
-          <h3 class="modal-title" id="tx-modal-title">New Transaction</h3>
-          <button class="modal-close" id="btn-close-modal">&times;</button>
+          <h3 class="modal-title" id="tx-modal-title">New transaction</h3>
+          <button type="button" class="icon-btn" id="btn-close-modal" aria-label="Close">${icon('close')}</button>
         </div>
-        <form id="tx-form" style="padding: var(--space-lg);">
+        <form id="tx-form" class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="tx-amount">Amount (₱)</label>
+            <input type="number" step="0.01" min="0.01" inputmode="decimal" class="form-input" id="tx-amount" placeholder="0.00" required>
+          </div>
           <div class="form-row">
             <div class="form-group">
               <label class="form-label" for="tx-type">Type</label>
@@ -91,23 +80,19 @@ export const renderTransactions = async () => {
               <input type="date" class="form-input" id="tx-date" required>
             </div>
           </div>
-          <div class="form-group" style="margin-top: var(--space-md);">
-            <label class="form-label" for="tx-amount">Amount (₱)</label>
-            <input type="number" step="0.01" min="0.01" class="form-input" id="tx-amount" placeholder="0.00" required>
-          </div>
-          <div class="form-group" style="margin-top: var(--space-md);">
+          <div class="form-group">
             <label class="form-label" for="tx-category">Category</label>
             <select class="form-select" id="tx-category" required>
-              <option value="">Select Category...</option>
+              <option value="">Select a category</option>
             </select>
           </div>
-          <div class="form-group" style="margin-top: var(--space-md);">
+          <div class="form-group">
             <label class="form-label" for="tx-description">Description</label>
-            <input type="text" class="form-input" id="tx-description" placeholder="e.g. Monthly salary, Groceries" required>
+            <input type="text" class="form-input" id="tx-description" placeholder="e.g. Monthly salary, groceries" required>
           </div>
-          <div style="margin-top: var(--space-xl); display: flex; justify-content: flex-end; gap: var(--space-md);">
+          <div class="form-actions">
             <button type="button" class="btn btn-ghost" id="btn-cancel-modal">Cancel</button>
-            <button type="submit" class="btn btn-primary" id="btn-save-tx">Save Transaction</button>
+            <button type="submit" class="btn btn-primary" id="btn-save-tx">Save transaction</button>
           </div>
         </form>
       </div>
@@ -123,26 +108,6 @@ export const renderTransactions = async () => {
   let totalCount = 0;
   let debounceTimeout: any = null;
 
-  const getDateRange = (filterType: string): { from?: string; to?: string } => {
-    const now = new Date();
-    const to = now.toISOString().split('T')[0];
-    if (filterType === 'current_month') {
-      const fromDate = new Date(now.getFullYear(), now.getMonth(), 1);
-      return { from: fromDate.toISOString().split('T')[0], to };
-    }
-    if (filterType === 'last_30') {
-      const fromDate = new Date();
-      fromDate.setDate(now.getDate() - 30);
-      return { from: fromDate.toISOString().split('T')[0], to };
-    }
-    if (filterType === 'last_90') {
-      const fromDate = new Date();
-      fromDate.setDate(now.getDate() - 90);
-      return { from: fromDate.toISOString().split('T')[0], to };
-    }
-    return {};
-  };
-
   const getActiveFilters = () => {
     const searchInput = document.getElementById('tx-search') as HTMLInputElement | null;
     const typeSelect = document.getElementById('tx-filter-type') as HTMLSelectElement | null;
@@ -150,13 +115,13 @@ export const renderTransactions = async () => {
 
     const search = searchInput?.value.trim() || undefined;
     const type = typeSelect?.value || undefined;
-    const dateRange = getDateRange(dateSelect?.value || '');
+    const range = dateRange(dateSelect?.value || '');
 
     return {
       search,
       type,
-      from: dateRange.from,
-      to: dateRange.to,
+      from: range.from,
+      to: range.to,
       limit: String(limit),
       offset: String(offset),
     };
@@ -177,6 +142,13 @@ export const renderTransactions = async () => {
 
       if (!list) return;
 
+      // The last row of the last page was just deleted: step back a page.
+      if (currentTransactions.length === 0 && offset > 0) {
+        offset = Math.max(0, offset - limit);
+        await loadTransactions();
+        return;
+      }
+
       if (countLabel) {
         const start = totalCount === 0 ? 0 : offset + 1;
         const end = Math.min(offset + limit, totalCount);
@@ -193,24 +165,32 @@ export const renderTransactions = async () => {
       if (nextBtn) nextBtn.disabled = offset + limit >= totalCount;
 
       if (currentTransactions.length === 0) {
-        list.innerHTML = '<tr><td colspan="5" class="empty-state">No transactions match your search or filter.</td></tr>';
+        list.innerHTML = '<div class="empty-state">No transactions match your search or filter.</div>';
         return;
       }
 
-      list.innerHTML = currentTransactions.map((tx: Transaction) => `
-        <tr>
-          <td>${new Date(tx.date).toLocaleDateString()}</td>
-          <td>${escapeHtml(tx.description ?? '—')}</td>
-          <td><span class="badge badge-${tx.type}">${escapeHtml(tx.category_icon ? tx.category_icon + ' ' : '')}${escapeHtml(tx.category_name || 'Uncategorized')}</span></td>
-          <td style="color: ${tx.type === 'income' ? 'var(--income-color, #34d399)' : 'var(--expense-color, #ef4444)'}; font-weight: 600;">
-            ${tx.type === 'income' ? '+' : '-'}₱${tx.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-          </td>
-          <td style="text-align: right;">
-            <button class="btn btn-icon btn-ghost edit-tx" data-id="${tx.id}" title="Edit transaction">✏️</button>
-            <button class="btn btn-icon btn-ghost delete-tx" data-id="${tx.id}" title="Delete transaction">🗑️</button>
-          </td>
-        </tr>
-      `).join('');
+      let day = '';
+      list.innerHTML = currentTransactions.map((t: Transaction) => {
+        const heading = t.date.slice(0, 10) === day ? '' : `<div class="day-heading">${parseDate(t.date).toLocaleDateString('en-US', { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' })}</div>`;
+        day = t.date.slice(0, 10);
+        return `
+          ${heading}
+          <div class="row has-actions">
+            <span class="tile">${escapeHtml(t.category_icon || '•')}</span>
+            <div>
+              <div class="row-title">${escapeHtml(t.description ?? '—')}</div>
+              <div class="row-meta"><span>${escapeHtml(t.category_name || 'Uncategorized')}</span></div>
+            </div>
+            <div class="row-end">
+              <span class="amount ${t.type === 'income' ? 'positive' : ''}">${t.type === 'income' ? '+' : '−'}${peso(t.amount)}</span>
+              <span class="row-end">
+                <button type="button" class="icon-btn edit-tx" data-id="${t.id}" aria-label="Edit transaction" title="Edit">${icon('edit')}</button>
+                <button type="button" class="icon-btn danger delete-tx" data-id="${t.id}" aria-label="Delete transaction" title="Delete">${icon('trash')}</button>
+              </span>
+            </div>
+          </div>
+        `;
+      }).join('');
 
       // Attach edit listeners
       document.querySelectorAll('.edit-tx').forEach(btn => {
@@ -226,9 +206,13 @@ export const renderTransactions = async () => {
         btn.addEventListener('click', async (e) => {
           const id = (e.currentTarget as HTMLButtonElement).dataset.id;
           if (id && confirm('Delete this transaction?')) {
-            await api.deleteTransaction(Number(id));
-            showToast('Transaction deleted', 'success');
-            loadTransactions();
+            try {
+              await api.deleteTransaction(Number(id));
+              showToast('Transaction deleted', 'success');
+              loadTransactions();
+            } catch {
+              showToast('Failed to delete transaction', 'error');
+            }
           }
         });
       });
@@ -256,7 +240,7 @@ export const renderTransactions = async () => {
       filtered = categories.filter(c => c.type === selectedType || c.type === 'both');
     }
 
-    select.innerHTML = '<option value="">Select Category...</option>' +
+    select.innerHTML = '<option value="">Select a category</option>' +
       filtered.map((c: Category) => `<option value="${c.id}">${c.icon ? escapeHtml(c.icon) + ' ' : ''}${escapeHtml(c.name)}</option>`).join('');
   };
 
@@ -309,8 +293,8 @@ export const renderTransactions = async () => {
     editingTxId = tx?.id ?? null;
     if (modal) modal.classList.remove('hidden');
 
-    if (modalTitle) modalTitle.textContent = tx ? 'Edit Transaction' : 'New Transaction';
-    if (saveBtn) saveBtn.textContent = tx ? 'Update Transaction' : 'Save Transaction';
+    if (modalTitle) modalTitle.textContent = tx ? 'Edit transaction' : 'New transaction';
+    if (saveBtn) saveBtn.textContent = tx ? 'Update transaction' : 'Save transaction';
 
     const typeInput = document.getElementById('tx-type') as HTMLSelectElement;
     const dateInput = document.getElementById('tx-date') as HTMLInputElement;
@@ -321,14 +305,14 @@ export const renderTransactions = async () => {
     if (tx) {
       typeInput.value = tx.type;
       populateCategoryDropdown(categoriesCache, tx.type);
-      dateInput.value = tx.date ? tx.date.substring(0, 10) : new Date().toISOString().split('T')[0];
+      dateInput.value = tx.date ? tx.date.substring(0, 10) : todayString();
       amountInput.value = String(tx.amount);
       categorySelect.value = tx.category_id ? String(tx.category_id) : '';
       descInput.value = tx.description || '';
     } else {
       typeInput.value = 'expense';
       populateCategoryDropdown(categoriesCache, 'expense');
-      dateInput.valueAsDate = new Date();
+      dateInput.value = todayString();
       amountInput.value = '';
       categorySelect.value = '';
       descInput.value = '';
@@ -393,7 +377,7 @@ export const renderTransactions = async () => {
       showToast(err.message || 'Failed to save transaction', 'error');
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = editingTxId ? 'Update Transaction' : 'Save Transaction';
+      submitBtn.textContent = editingTxId ? 'Update transaction' : 'Save transaction';
     }
   });
 
@@ -401,39 +385,30 @@ export const renderTransactions = async () => {
   document.getElementById('btn-export-csv')?.addEventListener('click', async () => {
     try {
       showToast('Generating CSV export...', 'info');
-      // Fetch all transactions matching current filters (up to 200 limit)
+      // Page through every transaction matching the current filters.
       const params = getActiveFilters();
       params.limit = '200';
-      params.offset = '0';
-      const res = await api.getTransactions(params as Record<string, string>);
-      const txs = res.data || [];
+      const txs: Transaction[] = [];
+      let total = 0;
+      do {
+        params.offset = String(txs.length);
+        const res = await api.getTransactions(params as Record<string, string>);
+        total = res.total;
+        if (!res.data?.length) break;
+        txs.push(...res.data);
+      } while (txs.length < total);
 
       if (txs.length === 0) {
         showToast('No transactions to export', 'error');
         return;
       }
 
-      const headers = ['ID', 'Date', 'Type', 'Category', 'Description', 'Amount (PHP)'];
-      const rows = txs.map(t => [
-        t.id,
-        t.date ? t.date.substring(0, 10) : '',
-        t.type,
-        `"${(t.category_name || 'Uncategorized').replace(/"/g, '""')}"`,
-        `"${(t.description || '').replace(/"/g, '""')}"`,
-        t.amount.toFixed(2),
-      ]);
-
-      const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.setAttribute('href', url);
-      link.setAttribute('download', `FinanceWise_Transactions_${new Date().toISOString().slice(0, 10)}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      showToast('CSV export downloaded!', 'success');
+      await saveTextFile(
+        `OneHarbor_Transactions_${todayString()}.csv`,
+        transactionsToCsv(txs),
+        'text/csv;charset=utf-8;',
+      );
+      showToast(`Exported ${txs.length} transactions`, 'success');
     } catch (err) {
       console.error(err);
       showToast('Failed to export CSV', 'error');
@@ -442,4 +417,10 @@ export const renderTransactions = async () => {
 
   await loadCategories();
   await loadTransactions();
+
+  // The "+" tab and the Overview button link here with ?new=1.
+  if (window.location.hash.includes('new=1')) {
+    window.history.replaceState(null, '', '#transactions');
+    openModal();
+  }
 };

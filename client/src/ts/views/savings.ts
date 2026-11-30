@@ -1,6 +1,9 @@
 import { api } from '../api.js';
 import { showToast } from '../main.js';
 import { escapeHtml } from '../utils/sanitize.js';
+import { parseDate } from '../utils/date.js';
+import { icon } from '../icons.js';
+import { peso } from '../utils/format.js';
 import type { SavingsGoal } from '../types.js';
 import { monthsToReachGoal, projectedCompletionDate, requiredMonthlyContribution } from '../utils/savings-calc.js';
 
@@ -9,20 +12,16 @@ export const renderSavings = async () => {
   if (!container) return;
 
   container.innerHTML = `
-    <div class="page-header animate-in stagger-1">
+    <div class="page-header">
       <div>
-        <h2 class="page-title">Savings Goals</h2>
-        <p class="page-subtitle">Set targets, make contributions, and track your financial growth.</p>
+        <h2 class="page-title">Savings goals</h2>
+        <p class="page-subtitle">Set a target, add to it, and see how far you are.</p>
       </div>
-      <button class="btn btn-primary" id="btn-new-goal">
-        + New Goal
-      </button>
+      <button type="button" class="btn btn-primary" id="btn-new-goal">${icon('add')}New goal</button>
     </div>
 
-    <div class="charts-grid animate-in stagger-2" id="savings-list">
-      <div class="glass-card" style="grid-column: span 2; display: flex; align-items: center; justify-content: center; min-height: 200px;">
-        <div class="empty-state">Loading goals...</div>
-      </div>
+    <div class="goal-grid" id="savings-list">
+      <div class="empty-state">Loading goals…</div>
     </div>
   `;
 
@@ -30,37 +29,37 @@ export const renderSavings = async () => {
   document.getElementById('savings-modal')?.remove();
   document.body.insertAdjacentHTML('beforeend', `
     <div class="modal-overlay hidden" id="savings-modal">
-      <div class="modal-content">
+      <div class="modal-content" role="dialog" aria-labelledby="savings-modal-title">
         <div class="modal-header">
-          <h3 class="modal-title" id="savings-modal-title">New Savings Goal</h3>
-          <button class="modal-close" id="btn-close-savings-modal">&times;</button>
+          <h3 class="modal-title" id="savings-modal-title">New savings goal</h3>
+          <button type="button" class="icon-btn" id="btn-close-savings-modal" aria-label="Close">${icon('close')}</button>
         </div>
-        <form id="savings-form" style="padding: var(--space-lg); display: flex; flex-direction: column; gap: var(--space-md);">
+        <form id="savings-form" class="modal-body">
           <div class="form-group">
-            <label class="form-label" for="goal-name">Goal Name</label>
-            <input type="text" id="goal-name" class="form-input" placeholder="e.g. Emergency Fund, Vacation" required>
+            <label class="form-label" for="goal-name">Goal name</label>
+            <input type="text" id="goal-name" class="form-input" placeholder="e.g. Emergency fund, vacation" required>
           </div>
           <div class="form-group">
-            <label class="form-label" for="goal-target">Target Amount (₱)</label>
-            <input type="number" id="goal-target" class="form-input" step="0.01" min="0.01" placeholder="0.00" required>
+            <label class="form-label" for="goal-target">Target amount (₱)</label>
+            <input type="number" inputmode="decimal" id="goal-target" class="form-input" step="0.01" min="0.01" placeholder="0.00" required>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label" for="goal-current">Current Amount (₱)</label>
-              <input type="number" id="goal-current" class="form-input" step="0.01" min="0" placeholder="0.00" value="0">
+              <label class="form-label" for="goal-current">Saved so far (₱)</label>
+              <input type="number" inputmode="decimal" id="goal-current" class="form-input" step="0.01" min="0" placeholder="0.00" value="0">
             </div>
             <div class="form-group">
-              <label class="form-label" for="goal-deadline">Deadline (Optional)</label>
+              <label class="form-label" for="goal-deadline">Deadline (optional)</label>
               <input type="date" id="goal-deadline" class="form-input">
             </div>
           </div>
           <div class="form-group">
-            <label class="form-label" for="goal-icon">Icon (Emoji)</label>
+            <label class="form-label" for="goal-icon">Icon (emoji)</label>
             <input type="text" id="goal-icon" class="form-input" placeholder="🎯" maxlength="4" value="🎯">
           </div>
-          <div style="display: flex; justify-content: flex-end; gap: var(--space-md); margin-top: var(--space-md);">
+          <div class="form-actions">
             <button type="button" class="btn btn-ghost" id="btn-cancel-savings-modal">Cancel</button>
-            <button type="submit" class="btn btn-primary" id="btn-save-goal">Save Goal</button>
+            <button type="submit" class="btn btn-primary" id="btn-save-goal">Save goal</button>
           </div>
         </form>
       </div>
@@ -71,19 +70,19 @@ export const renderSavings = async () => {
   document.getElementById('savings-contribute-modal')?.remove();
   document.body.insertAdjacentHTML('beforeend', `
     <div class="modal-overlay hidden" id="savings-contribute-modal">
-      <div class="modal-content" style="max-width: 400px;">
+      <div class="modal-content" role="dialog" aria-labelledby="contribute-modal-title">
         <div class="modal-header">
-          <h3 class="modal-title" id="contribute-modal-title">Add Contribution</h3>
-          <button class="modal-close" id="btn-close-contribute-modal">&times;</button>
+          <h3 class="modal-title" id="contribute-modal-title">Add contribution</h3>
+          <button type="button" class="icon-btn" id="btn-close-contribute-modal" aria-label="Close">${icon('close')}</button>
         </div>
-        <form id="contribute-form" style="padding: var(--space-lg); display: flex; flex-direction: column; gap: var(--space-md);">
+        <form id="contribute-form" class="modal-body">
           <div class="form-group">
-            <label class="form-label" for="contribute-amount">Contribution Amount (₱)</label>
-            <input type="number" id="contribute-amount" class="form-input" step="0.01" min="0.01" placeholder="0.00" required>
+            <label class="form-label" for="contribute-amount">Amount (₱)</label>
+            <input type="number" inputmode="decimal" id="contribute-amount" class="form-input" step="0.01" min="0.01" placeholder="0.00" required>
           </div>
-          <div style="display: flex; justify-content: flex-end; gap: var(--space-md); margin-top: var(--space-sm);">
+          <div class="form-actions">
             <button type="button" class="btn btn-ghost" id="btn-cancel-contribute-modal">Cancel</button>
-            <button type="submit" class="btn btn-primary" id="btn-save-contribute">Add Contribution</button>
+            <button type="submit" class="btn btn-primary" id="btn-save-contribute">Add contribution</button>
           </div>
         </form>
       </div>
@@ -94,30 +93,26 @@ export const renderSavings = async () => {
   document.getElementById('goal-calc-modal')?.remove();
   document.body.insertAdjacentHTML('beforeend', `
     <div class="modal-overlay hidden" id="goal-calc-modal">
-      <div class="modal-content">
+      <div class="modal-content" role="dialog" aria-labelledby="goal-calc-title">
         <div class="modal-header">
-          <h3 class="modal-title" id="goal-calc-title">Goal Calculator</h3>
-          <button class="modal-close" id="btn-close-goal-calc">&times;</button>
+          <h3 class="modal-title" id="goal-calc-title">Goal calculator</h3>
+          <button type="button" class="icon-btn" id="btn-close-goal-calc" aria-label="Close">${icon('close')}</button>
         </div>
-        <div style="padding: var(--space-lg); display: flex; flex-direction: column; gap: var(--space-md);">
-          <div style="display: flex; gap: var(--space-sm);">
-            <button type="button" class="btn btn-ghost btn-sm goal-calc-mode-btn active" data-mode="contribution" style="flex:1;">By monthly amount</button>
-            <button type="button" class="btn btn-ghost btn-sm goal-calc-mode-btn" data-mode="deadline" style="flex:1;">By target date</button>
+        <div class="modal-body">
+          <div class="segmented">
+            <button type="button" class="goal-calc-mode-btn active" data-mode="contribution">By monthly amount</button>
+            <button type="button" class="goal-calc-mode-btn" data-mode="deadline">By target date</button>
           </div>
-
           <div class="form-group" id="goal-calc-input-contribution">
-            <label class="form-label" for="goal-calc-monthly">Monthly Contribution (₱)</label>
-            <input type="number" id="goal-calc-monthly" class="form-input" step="0.01" min="0.01" placeholder="e.g. 2000">
+            <label class="form-label" for="goal-calc-monthly">Monthly contribution (₱)</label>
+            <input type="number" inputmode="decimal" id="goal-calc-monthly" class="form-input" step="0.01" min="0.01" placeholder="e.g. 2000">
           </div>
-
           <div class="form-group hidden" id="goal-calc-input-deadline">
-            <label class="form-label" for="goal-calc-date">Target Date</label>
+            <label class="form-label" for="goal-calc-date">Target date</label>
             <input type="date" id="goal-calc-date" class="form-input">
           </div>
-
           <button type="button" class="btn btn-primary" id="btn-goal-calc-run">Calculate</button>
-
-          <div id="goal-calc-result" class="glass-card hidden" style="text-align: center; margin-top: var(--space-sm);"></div>
+          <div id="goal-calc-result" class="demo-banner hidden" style="margin: 0;"></div>
         </div>
       </div>
     </div>
@@ -181,13 +176,7 @@ export const renderSavings = async () => {
       if (!list) return;
 
       if (goalsCache.length === 0) {
-        list.innerHTML = `
-          <div class="glass-card" style="grid-column: span 2; text-align: center; padding: var(--space-2xl);">
-            <div class="empty-state-icon">🎯</div>
-            <div class="empty-state-text">No savings goals yet.</div>
-            <p style="color: var(--text-muted); margin-top: var(--space-sm);">Set a goal for an emergency fund, vacation, or an investment!</p>
-          </div>
-        `;
+        list.innerHTML = '<div class="card empty-state"><strong>No savings goals yet.</strong><span>Start with an emergency fund, a trip, or something you want to buy.</span></div>';
         return;
       }
 
@@ -196,46 +185,31 @@ export const renderSavings = async () => {
         const target  = g.target_amount  || 1;
         const percent = Math.min(100, (current / target) * 100);
         return `
-          <div class="glass-card" style="position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between;">
-            <!-- Bottom progress line -->
-            <div style="position: absolute; bottom: 0; left: 0; width: ${percent}%; height: 3px; background: var(--income-color, #34d399); transition: width 0.8s ease;"></div>
-            
+          <article class="card goal">
+            <div class="card-head" style="margin: 0;">
+              <span class="tile">${escapeHtml(g.icon || '🎯')}</span>
+              ${g.is_completed ? '<span class="badge badge-positive">Completed</span>' : `<span class="badge">${percent.toFixed(0)}%</span>`}
+            </div>
             <div>
-              <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: var(--space-md);">
-                <div>
-                  <div class="stat-icon" style="font-size: 1.8rem; margin-bottom: 0;">${escapeHtml(g.icon || '🎯')}</div>
-                  <h3 style="margin-top: var(--space-xs); text-transform: uppercase; letter-spacing: 0.5px;">${escapeHtml(g.name)}</h3>
-                  ${g.deadline ? `<div style="font-size: var(--font-xs); color: var(--text-muted); margin-top: 2px;">Target: ${new Date(g.deadline).toLocaleDateString()}</div>` : ''}
-                </div>
-                <div style="text-align: right;">
-                  <div style="font-size: var(--font-2xl); font-weight: 800; color: ${g.is_completed ? 'var(--income-color, #34d399)' : 'var(--text-primary)'};">${percent.toFixed(0)}%</div>
-                  ${g.is_completed ? '<span class="badge badge-income" style="font-size: 10px;">COMPLETED</span>' : ''}
-                </div>
+              <h3>${escapeHtml(g.name)}</h3>
+              <div class="row-meta">${g.deadline ? `Target date ${parseDate(g.deadline).toLocaleDateString()}` : 'No target date'}</div>
+            </div>
+            <div class="goal-figures">
+              <div><div class="row-meta">Saved</div><div class="stat-value positive">${peso(current)}</div></div>
+              <div><div class="row-meta">of</div><div class="amount muted">${peso(g.target_amount)}</div></div>
+            </div>
+            <div class="progress"><span class="good" style="width: ${percent}%;"></span></div>
+            <div class="card-head" style="margin: 0;">
+              <div class="actions">
+                <button type="button" class="btn btn-primary btn-sm btn-contribute" data-id="${g.id}">Contribute</button>
+                <button type="button" class="btn btn-secondary btn-sm btn-goal-calc" data-id="${g.id}" data-name="${escapeHtml(g.name)}" data-current="${current}" data-target="${target}">Plan</button>
               </div>
-
-              <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: var(--space-lg);">
-                <div>
-                  <div style="font-size: var(--font-xs); color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px;">Saved</div>
-                  <div style="font-size: var(--font-lg); font-weight: 700; color: var(--income-color, #34d399);">₱${current.toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
-                </div>
-                <div style="text-align: right;">
-                  <div style="font-size: var(--font-xs); color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px;">Target</div>
-                  <div style="font-size: var(--font-lg); font-weight: 600; color: var(--text-secondary);">₱${target.toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
-                </div>
+              <div class="row-end">
+                <button type="button" class="icon-btn btn-edit-goal" data-id="${g.id}" aria-label="Edit goal" title="Edit">${icon('edit')}</button>
+                <button type="button" class="icon-btn danger btn-delete-goal" data-id="${g.id}" aria-label="Delete goal" title="Delete">${icon('trash')}</button>
               </div>
             </div>
-            
-            <div style="padding-top: var(--space-sm); border-top: 1px solid var(--border-subtle); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-xs);">
-              <div style="display: flex; gap: 4px;">
-                <button class="btn btn-ghost btn-sm btn-goal-calc" data-id="${g.id}" data-name="${escapeHtml(g.name)}" data-current="${current}" data-target="${target}" title="Calculator">🧮 Plan</button>
-                <button class="btn btn-ghost btn-sm btn-contribute" data-id="${g.id}">+ Contribute</button>
-              </div>
-              <div style="display: flex; gap: 4px;">
-                <button class="btn btn-icon btn-ghost btn-edit-goal" data-id="${g.id}" title="Edit Goal">✏️</button>
-                <button class="btn btn-icon btn-ghost btn-delete-goal" data-id="${g.id}" title="Delete Goal" style="color: var(--expense-color, #ef4444);">🗑️</button>
-              </div>
-            </div>
-          </div>
+          </article>
         `;
       }).join('');
 
@@ -297,8 +271,8 @@ export const renderSavings = async () => {
 
   const openModal = (goal?: SavingsGoal) => {
     editingGoalId = goal?.id ?? null;
-    if (modalTitle) modalTitle.textContent = goal ? 'Edit Savings Goal' : 'New Savings Goal';
-    if (saveBtn) saveBtn.textContent = goal ? 'Update Goal' : 'Create Goal';
+    if (modalTitle) modalTitle.textContent = goal ? 'Edit savings goal' : 'New savings goal';
+    if (saveBtn) saveBtn.textContent = goal ? 'Update goal' : 'Create goal';
 
     const nameInput = document.getElementById('goal-name') as HTMLInputElement;
     const targetInput = document.getElementById('goal-target') as HTMLInputElement;
@@ -376,7 +350,7 @@ export const renderSavings = async () => {
       showToast(err.message || 'Failed to save goal', 'error');
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = editingGoalId ? 'Update Goal' : 'Create Goal';
+      submitBtn.textContent = editingGoalId ? 'Update goal' : 'Create goal';
     }
   });
 
@@ -433,12 +407,12 @@ export const renderSavings = async () => {
     } else {
       const dateVal = calcDateInput.value;
       if (!dateVal) { showToast('Select a target date', 'error'); return; }
-      const deadline = new Date(dateVal);
+      const deadline = parseDate(dateVal);
       const monthly = requiredMonthlyContribution(current, target, deadline);
       if (monthly === 0) {
         calcResult.innerHTML = `<strong>Goal already reached! 🎉</strong>`;
       } else if (monthly === null) {
-        calcResult.innerHTML = `<strong style="color: var(--expense-color, #ef4444);">That date has already passed — pick a future date.</strong>`;
+        calcResult.innerHTML = `<strong class="negative">That date has already passed — pick a future date.</strong>`;
       } else {
         calcResult.innerHTML = `To reach this goal by <strong>${deadline.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</strong>, save about <strong>₱${monthly.toLocaleString('en-US', { minimumFractionDigits: 2 })}</strong>/month.`;
       }

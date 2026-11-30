@@ -1,0 +1,87 @@
+/* Hallmark · design tokens · theme: custom "calm ledger"
+ * Brand: Midnight Navy · Royal Blue · Mint Green · Off White · Slate Gray.
+ * Colours and fonts are declared here only; index.css refers to them by name.
+ */
+:root {
+  /* Brand */
+  --color-navy: #172b4d;
+  --color-royal: #3768a6;
+  --color-mint: #a8dcc5;
+  --color-paper: #f6f8fa;
+  --color-slate: #64748b;
+
+  /* Derived surfaces and ink */
+  --color-surface: #ffffff;
+  --color-ink: var(--color-navy);
+  --color-ink-2: #475569;
+  --color-ink-3: var(--color-slate); /* on --color-surface only */
+  --color-rule: #e2e8f0;
+  --color-rule-strong: #cbd5e1;
+  --color-royal-strong: #2b548a;
+  --color-royal-wash: #eaf1fa;
+  --color-mint-wash: #e7f5ee;
+  --color-on-navy: #f6f8fa;
+  --color-on-navy-2: #b9c6da;
+  --color-navy-raised: #22395f;
+  --color-scrim: rgb(15 30 54 / 0.55);
+
+  /* Meaning. Mint is too light for text, so growth text is a deep mint;
+     red and amber exist only for overspending, overdue and errors. */
+  --color-positive: #1b6f50;
+  --color-negative: #b42318;
+  --color-negative-wash: #fdecea;
+  --color-warning: #8a5300;
+  --color-warning-wash: #fff3d9;
+
+  /* Charts and budget groups */
+  --color-chart-income: #3f9172;
+  --color-chart-expense: var(--color-navy);
+  --color-group-needs: var(--color-navy);
+  --color-group-wants: var(--color-royal);
+  --color-group-tithes: var(--color-slate);
+  --color-group-savings: #3f9172;
+  --color-group-debt: #7cc4a6;
+
+  --font-display: 'Bricolage Grotesque Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'Plus Jakarta Sans Variable', 'Segoe UI', system-ui, sans-serif;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.3125rem;
+  --text-2xl: 1.75rem;
+  --text-figure: clamp(2.25rem, 9vw, 3.25rem);
+  --text-display: clamp(2.25rem, 6vw, 3.75rem);
+
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+  --space-3xl: 64px;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+
+  --rule: 1px solid var(--color-rule);
+  --shadow-card: 0 1px 2px rgb(23 43 77 / 0.05);
+  --shadow-pop: 0 18px 48px rgb(23 43 77 / 0.22);
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur: 200ms;
+
+  --sidebar-width: 244px;
+  --tabbar-height: 64px;
+  --topbar-height: 56px;
+
+  --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+}

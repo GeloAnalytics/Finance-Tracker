@@ -1,4 +1,4 @@
-// FinanceWise — Demo Mode seed data
+// OneHarbor — Demo Mode seed data
 //
 // Purely client-side dummy data (Philippine Peso amounts) used to power the
 // live portfolio demo. Nothing here ever touches the real API or database.
@@ -8,7 +8,7 @@ export interface DemoCategory {
   name: string;
   icon: string;
   type: 'income' | 'expense' | 'both';
-  budget_group: 'needs' | 'wants' | 'savings' | null;
+  budget_group: 'needs' | 'wants' | 'tithes' | 'savings' | 'debt_payments' | null;
 }
 
 export interface DemoTransaction {
@@ -89,8 +89,9 @@ const CATEGORIES: DemoCategory[] = [
   { id: 19, name: 'Travel', icon: '✈️', type: 'expense', budget_group: 'wants' },
   { id: 20, name: 'Emergency Fund', icon: '🆘', type: 'expense', budget_group: 'savings' },
   { id: 21, name: 'Investments', icon: '📈', type: 'expense', budget_group: 'savings' },
-  { id: 22, name: 'Debt Payment', icon: '💳', type: 'expense', budget_group: 'savings' },
+  { id: 22, name: 'Debt Payment', icon: '💳', type: 'expense', budget_group: 'debt_payments' },
   { id: 23, name: 'Savings', icon: '🏦', type: 'expense', budget_group: 'savings' },
+  { id: 24, name: 'Tithes & Giving', icon: '🙏', type: 'expense', budget_group: 'tithes' },
 ];
 
 function rand(min: number, max: number, step = 1): number {

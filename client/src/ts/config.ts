@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { isNativeApp } from './platform.js';
 
 /**
  * Resolve the API endpoint used by both auth and the data client.
@@ -13,6 +14,10 @@ export function getApiBase(): string {
   ).trim();
 
   if (!configured) {
+    // The Android app is also served from "localhost", but nothing listens there.
+    // `npm run build:android` refuses to build without a server URL.
+    if (isNativeApp()) return 'https://server-not-configured.invalid/api';
+
     // Local preview/static servers do not have Vite's /api proxy. Point local
     // browsers directly at the API so `npm run preview` and Live Server work
     // the same way as `npm run dev`; deployed builds use same-origin /api.
@@ -29,4 +34,15 @@ export function getApiBase(): string {
     : `https://${configured}`;
   const normalized = origin.replace(/\/+$/, '');
   return /\/api$/i.test(normalized) ? normalized : `${normalized}/api`;
+}
+
+/**
+ * Same-origin web deployments authenticate with the httpOnly cookie alone, so
+ * no script can read the session. The Android app and split-origin deployments
+ * cannot rely on that cookie and keep a bearer token instead.
+ */
+export function usesBearerToken(base: string = getApiBase()): boolean {
+  if (isNativeApp()) return true;
+  if (base.startsWith('/')) return false;
+  return typeof window !== 'undefined' && new URL(base).origin !== window.location.origin;
 }

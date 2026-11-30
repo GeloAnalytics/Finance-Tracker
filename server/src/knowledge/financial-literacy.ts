@@ -1,4 +1,4 @@
-// FinanceWise — Financial Literacy Knowledge Base
+// OneHarbor — Financial Literacy Knowledge Base
 // Comprehensive knowledge for the AI Financial Advisor
 
 export interface KnowledgeTopic {
@@ -308,7 +308,7 @@ Now your raise is gone and you're no better off.
   {
     keywords: ['hello', 'hi', 'hey', 'help', 'start', 'what can you do', 'intro'],
     title: 'Welcome',
-    response: `Hi there! 👋 I'm your FinanceWise Advisor — here to help you build smart financial habits.
+    response: `Hi there! 👋 I'm your OneHarbor Advisor — here to help you build smart financial habits.
 
 **I can help you with:**
 📊 Budgeting strategies (like the 50/30/20 rule)

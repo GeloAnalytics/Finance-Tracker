@@ -1,4 +1,4 @@
-// FinanceWise — SPA Router
+// OneHarbor — SPA Router
 
 type RenderFunction = () => void | Promise<void>;
 
@@ -32,6 +32,7 @@ export function initRouter() {
       // Dynamic overlays are mounted outside #page-container so fixed modals
       // stay viewport-bound. Close stale overlays when changing routes.
       document.getElementById('bills-modal-overlay')?.remove();
+      document.querySelectorAll('.modal-overlay').forEach(overlay => overlay.classList.add('hidden'));
       currentPage = page;
 
       // Update active nav link
@@ -71,9 +72,6 @@ export function initRouter() {
           }
         }, 150);
       }
-
-      // Close mobile sidebar
-      document.getElementById('sidebar')?.classList.remove('open');
     }
   };
 

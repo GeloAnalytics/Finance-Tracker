@@ -11,14 +11,30 @@ dotenv.config();
 types.setTypeParser(1700 /* NUMERIC */, (val: string) => parseFloat(val));
 
 
+// DATE columns are calendar dates with no time or zone. pg's default turns them
+// into Date objects at server-local midnight, which serializes as a timestamp
+// and can shift the day. Keep the plain YYYY-MM-DD string.
+types.setTypeParser(1082 /* DATE */, (val: string) => val);
+
 const isProduction = !!process.env.DATABASE_URL;
+
+// Hosted databases require TLS. The certificate is verified when a CA is
+// supplied (DB_CA_CERT) or DB_SSL_REJECT_UNAUTHORIZED=true.
+function sslConfig() {
+  if (process.env.DB_SSL === 'false') return false;
+  const ca = process.env.DB_CA_CERT?.replace(/\\n/g, '\n');
+  if (ca) return { ca, rejectUnauthorized: true };
+  const rejectUnauthorized = process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true';
+  if (!rejectUnauthorized) {
+    console.warn('⚠️  Database TLS certificate is NOT verified. Set DB_CA_CERT or DB_SSL_REJECT_UNAUTHORIZED=true.');
+  }
+  return { rejectUnauthorized };
+}
 
 const poolConfig: any = isProduction
   ? {
       connectionString: process.env.DATABASE_URL,
-      ssl: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true'
-        ? { rejectUnauthorized: true }
-        : { rejectUnauthorized: false },
+      ssl: sslConfig(),
       max: 5,                      // Supabase free-tier friendly
       idleTimeoutMillis: 30000,    // Close idle clients after 30s
       connectionTimeoutMillis: 10000, // Fail fast if DB unreachable

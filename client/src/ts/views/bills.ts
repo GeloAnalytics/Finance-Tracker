@@ -1,20 +1,13 @@
 import { api } from '../api.js';
 import { showToast } from '../main.js';
 import { escapeHtml } from '../utils/sanitize.js';
-import type { BillItem, CreateBillDTO } from '../types.js';
+import { dueState, formatDate } from '../utils/date.js';
+import { askChoice } from '../utils/dialog.js';
+import { icon } from '../icons.js';
+import { peso } from '../utils/format.js';
+import type { BillItem, Category, CreateBillDTO } from '../types.js';
 
-const fmt = (n: number) => '₱' + n.toLocaleString('en-US', { minimumFractionDigits: 2 });
-const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
-
-const isDueSoon = (due: string | null) => {
-  if (!due) return false;
-  const diff = (new Date(due).getTime() - Date.now()) / 86400000;
-  return diff >= 0 && diff <= 7;
-};
-const isOverdue = (due: string | null) => {
-  if (!due) return false;
-  return new Date(due).getTime() < Date.now();
-};
+const fmt = peso;
 
 export const renderBills = async () => {
   const container = document.getElementById('page-container');
@@ -23,40 +16,28 @@ export const renderBills = async () => {
   document.getElementById('bills-modal-overlay')?.remove();
 
   container.innerHTML = `
-    <div class="page-header animate-in stagger-1">
+    <div class="page-header">
       <div>
         <h2 class="page-title">Bills &amp; Payments</h2>
-        <p class="page-subtitle">Track bills to pay and items to buy, separate from your debt tracker.</p>
+        <p class="page-subtitle">Bills to pay and things to buy, kept apart from your debts.</p>
       </div>
-      <button type="button" class="btn btn-primary" id="btn-add-item">+ Add Item</button>
+      <button type="button" class="btn btn-primary" id="btn-add-item">${icon('add')}Add item</button>
     </div>
 
-    <!-- Summary Stats -->
-    <div class="stats-grid animate-in stagger-2">
-      <div class="glass-card stat-card expense">
-        <div class="stat-icon">🧾</div>
-        <div class="stat-label">Pending Bills</div>
-        <div class="stat-value" id="stat-pending-bills">—</div>
-      </div>
-      <div class="glass-card stat-card balance">
-        <div class="stat-icon">🛒</div>
-        <div class="stat-label">Pending To-Buy</div>
-        <div class="stat-value" id="stat-pending-buy">—</div>
-      </div>
-    </div>
+    <section class="stat-row">
+      <div class="stat"><div class="stat-label">Bills to pay</div><div class="stat-value" id="stat-pending-bills">—</div></div>
+      <div class="stat"><div class="stat-label">Things to buy</div><div class="stat-value" id="stat-pending-buy">—</div></div>
+    </section>
 
-    <!-- Tabs -->
-    <div class="glass-card animate-in stagger-3">
-      <div style="display:flex; gap:var(--space-sm); margin-bottom:var(--space-xl); border-bottom:1px solid var(--border-color); padding-bottom:var(--space-md);">
-        <button class="bills-tab btn btn-ghost" data-tab="all" style="border-radius:var(--radius-sm);">All</button>
-        <button class="bills-tab btn btn-ghost" data-tab="bill">Bills to Pay</button>
-        <button class="bills-tab btn btn-ghost" data-tab="to_buy">To Buy</button>
-        <button class="bills-tab btn btn-ghost" data-tab="completed" style="margin-left:auto;">✅ Completed</button>
+    <section class="card">
+      <div class="segmented scroll" style="margin-bottom: var(--space-md);">
+        <button type="button" class="bills-tab" data-tab="all">All pending</button>
+        <button type="button" class="bills-tab" data-tab="bill">Bills</button>
+        <button type="button" class="bills-tab" data-tab="to_buy">To buy</button>
+        <button type="button" class="bills-tab" data-tab="completed">Completed</button>
       </div>
-      <div id="bills-list" style="display:flex; flex-direction:column; gap:var(--space-md);">
-        <div class="empty-state">Loading…</div>
-      </div>
-    </div>
+      <div id="bills-list" class="rows"><div class="empty-state">Loading…</div></div>
+    </section>
   `;
 
   // ── Build modal directly on <body> (never inside container.innerHTML) ──────
@@ -65,57 +46,53 @@ export const renderBills = async () => {
   const billsModal = document.createElement('div');
   billsModal.id = 'bills-modal-overlay';
   billsModal.className = 'modal-overlay hidden';
-  billsModal.style.cssText = 'background:rgba(0,0,0,0.65); z-index:1000;';
   billsModal.innerHTML = `
-    <div class="glass-card" style="width:min(520px,95vw); max-height:90vh; overflow-y:auto; padding:var(--space-xl); position:relative;">
-      <button id="bills-modal-close" style="position:absolute; top:var(--space-md); right:var(--space-md); background:none; border:none; color:var(--text-primary); font-size:1.5rem; cursor:pointer;">✕</button>
-      <h3 id="modal-title" style="margin-bottom:var(--space-xl);">Add Item</h3>
-      <form id="bills-form" style="display:flex; flex-direction:column; gap:var(--space-lg);">
-        <div>
-          <label style="font-size:var(--font-sm); color:var(--text-muted); margin-bottom:4px; display:block;">Type</label>
-          <div style="display:flex; gap:var(--space-sm);">
-            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; padding:8px 16px; border-radius:var(--radius-sm); border:2px solid var(--border-color); flex:1; justify-content:center; transition:background-color .15s, border-color .15s, color .15s;" id="type-bill-label">
-              <input type="radio" name="item_type" value="bill" checked style="display:none;" id="radio-bill" />
-              🧾 Bill to Pay
-            </label>
-            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; padding:8px 16px; border-radius:var(--radius-sm); border:2px solid var(--border-color); flex:1; justify-content:center; transition:background-color .15s, border-color .15s, color .15s;" id="type-buy-label">
-              <input type="radio" name="item_type" value="to_buy" style="display:none;" id="radio-buy" />
-              🛒 To Buy
-            </label>
+    <div class="modal-content" role="dialog" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modal-title">Add item</h3>
+        <button type="button" class="icon-btn" id="bills-modal-close" aria-label="Close">${icon('close')}</button>
+      </div>
+      <form id="bills-form" class="modal-body">
+        <div class="segmented" role="radiogroup" aria-label="Type">
+          <label class="segment"><input type="radio" name="item_type" value="bill" id="radio-bill" checked><span>Bill to pay</span></label>
+          <label class="segment"><input type="radio" name="item_type" value="to_buy" id="radio-buy"><span>To buy</span></label>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="bill-name">Name</label>
+          <input type="text" id="bill-name" class="form-input" placeholder="e.g. Electric bill, internet" required />
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="bill-amount">Amount (₱)</label>
+            <input type="number" inputmode="decimal" id="bill-amount" class="form-input" placeholder="0.00" step="0.01" min="0" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="bill-due">Due date</label>
+            <input type="date" id="bill-due" class="form-input" />
           </div>
         </div>
-        <div>
-          <label style="font-size:var(--font-sm); color:var(--text-muted); margin-bottom:4px; display:block;">Status</label>
-          <div style="display:flex; gap:var(--space-sm);">
-            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; padding:8px 16px; border-radius:var(--radius-sm); border:2px solid var(--border-color); flex:1; justify-content:center; transition:background-color .15s, border-color .15s, color .15s;" id="status-pending-label">
-              <input type="radio" name="item_status" value="pending" checked style="display:none;" id="radio-pending" />
-              ⏳ Pending
-            </label>
-            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; padding:8px 16px; border-radius:var(--radius-sm); border:2px solid var(--border-color); flex:1; justify-content:center; transition:background-color .15s, border-color .15s, color .15s;" id="status-completed-label">
-              <input type="radio" name="item_status" value="completed" style="display:none;" id="radio-completed" />
-              ✅ Completed
-            </label>
+        <div class="form-group">
+          <label class="form-label" for="bill-category">Category</label>
+          <select id="bill-category" class="form-select">
+            <option value="">Uncategorized</option>
+          </select>
+          <span class="form-hint">The payment counts toward this category's budget.</span>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="bill-notes">Notes (optional)</label>
+          <textarea id="bill-notes" class="form-input" rows="2"></textarea>
+        </div>
+        <div class="form-group">
+          <span class="form-label">Status</span>
+          <div class="segmented" role="radiogroup" aria-label="Status">
+            <label class="segment"><input type="radio" name="item_status" value="pending" id="radio-pending" checked><span>Pending</span></label>
+            <label class="segment"><input type="radio" name="item_status" value="completed" id="radio-completed"><span>Completed</span></label>
           </div>
+          <span class="form-hint">Choosing Completed here records no expense. To record a payment, use the circle in the list.</span>
         </div>
-        <div>
-          <label for="bill-name" style="font-size:var(--font-sm); color:var(--text-muted); margin-bottom:4px; display:block;">Name *</label>
-          <input type="text" id="bill-name" class="form-input" placeholder="e.g. Electric bill, Netflix…" required />
-        </div>
-        <div>
-          <label for="bill-amount" style="font-size:var(--font-sm); color:var(--text-muted); margin-bottom:4px; display:block;">Amount *</label>
-          <input type="number" id="bill-amount" class="form-input" placeholder="0.00" step="0.01" min="0" required />
-        </div>
-        <div>
-          <label for="bill-due" style="font-size:var(--font-sm); color:var(--text-muted); margin-bottom:4px; display:block;">Due Date</label>
-          <input type="date" id="bill-due" class="form-input" />
-        </div>
-        <div>
-          <label for="bill-notes" style="font-size:var(--font-sm); color:var(--text-muted); margin-bottom:4px; display:block;">Notes</label>
-          <textarea id="bill-notes" class="form-input" rows="2" placeholder="Optional notes…" style="resize:vertical;"></textarea>
-        </div>
-        <div style="display:flex; justify-content:flex-end; gap:var(--space-sm);">
+        <div class="form-actions">
           <button type="button" class="btn btn-ghost" id="bills-form-cancel">Cancel</button>
-          <button type="submit" class="btn btn-primary" id="bills-form-submit">Add Item</button>
+          <button type="submit" class="btn btn-primary" id="bills-form-submit">Add item</button>
         </div>
       </form>
     </div>
@@ -126,61 +103,34 @@ export const renderBills = async () => {
   let activeTab: string = 'all';
   let editingId: number | null = null;
   let allItems: BillItem[] = [];
+  const categorySelect = billsModal.querySelector('#bill-category') as HTMLSelectElement;
 
-  // ── Radio button styles ──────────────────────────────────────────────────
-  const syncRadioStyles = () => {
-    const billLbl = billsModal.querySelector('#type-bill-label') as HTMLLabelElement | null;
-    const buyLbl = billsModal.querySelector('#type-buy-label') as HTMLLabelElement | null;
-    const billRadio = billsModal.querySelector('#radio-bill') as HTMLInputElement | null;
-    const buyRadio = billsModal.querySelector('#radio-buy') as HTMLInputElement | null;
-    const pendingLbl = billsModal.querySelector('#status-pending-label') as HTMLLabelElement | null;
-    const completedLbl = billsModal.querySelector('#status-completed-label') as HTMLLabelElement | null;
-    const pendingRadio = billsModal.querySelector('#radio-pending') as HTMLInputElement | null;
-    const completedRadio = billsModal.querySelector('#radio-completed') as HTMLInputElement | null;
-
-    const setSelectedStyle = (label: HTMLLabelElement, selected: boolean) => {
-      label.style.borderColor = selected ? 'var(--accent-primary)' : 'var(--border-color)';
-      label.style.backgroundColor = selected ? 'var(--accent-primary)' : 'transparent';
-      label.style.color = selected ? '#fff' : 'var(--text-primary)';
-      label.style.fontWeight = selected ? '700' : '400';
-      label.style.boxShadow = selected ? '0 0 0 2px color-mix(in srgb, var(--accent-primary) 30%, transparent)' : 'none';
-      label.setAttribute('aria-checked', String(selected));
-    };
-
-    if (billLbl && buyLbl && billRadio && buyRadio) {
-      setSelectedStyle(billLbl, billRadio.checked);
-      setSelectedStyle(buyLbl, buyRadio.checked);
-    }
-    if (pendingLbl && completedLbl && pendingRadio && completedRadio) {
-      setSelectedStyle(pendingLbl, pendingRadio.checked);
-      setSelectedStyle(completedLbl, completedRadio.checked);
+  const loadCategories = async () => {
+    try {
+      const categories: Category[] = await api.getCategories();
+      const selected = categorySelect.value;
+      categorySelect.innerHTML = '<option value="">Uncategorized</option>' + categories
+        .filter(c => c.type !== 'income')
+        .map(c => `<option value="${c.id}">${escapeHtml(c.icon ?? '')} ${escapeHtml(c.name)}</option>`)
+        .join('');
+      categorySelect.value = selected;
+    } catch {
+      showToast('Failed to load categories', 'error');
     }
   };
 
-  const billLbl = billsModal.querySelector('#type-bill-label') as HTMLLabelElement | null;
-  const buyLbl = billsModal.querySelector('#type-buy-label') as HTMLLabelElement | null;
-  const billRadio = billsModal.querySelector('#radio-bill') as HTMLInputElement | null;
-  const buyRadio = billsModal.querySelector('#radio-buy') as HTMLInputElement | null;
-  const pendingLbl = billsModal.querySelector('#status-pending-label') as HTMLLabelElement | null;
-  const completedLbl = billsModal.querySelector('#status-completed-label') as HTMLLabelElement | null;
-  const pendingRadio = billsModal.querySelector('#radio-pending') as HTMLInputElement | null;
-  const completedRadio = billsModal.querySelector('#radio-completed') as HTMLInputElement | null;
-
-  if (!billLbl || !buyLbl || !billRadio || !buyRadio || !pendingLbl || !completedLbl || !pendingRadio || !completedRadio) {
-    console.error('Bills modal controls are missing');
-    return;
-  }
-
-  billLbl.addEventListener('click', () => { billRadio.checked = true; syncRadioStyles(); });
-  buyLbl.addEventListener('click', () => { buyRadio.checked = true; syncRadioStyles(); });
-  billRadio.addEventListener('change', syncRadioStyles);
-  buyRadio.addEventListener('change', syncRadioStyles);
-
-  pendingLbl.addEventListener('click', () => { pendingRadio.checked = true; syncRadioStyles(); });
-  completedLbl.addEventListener('click', () => { completedRadio.checked = true; syncRadioStyles(); });
-  pendingRadio.addEventListener('change', syncRadioStyles);
-  completedRadio.addEventListener('change', syncRadioStyles);
-  syncRadioStyles();
+  // Resolves to whether to delete the recorded expense, or null to abort.
+  const askRemovePayment = async (item: BillItem): Promise<boolean | null> => {
+    if (!item.paid_transaction_id) return false;
+    return askChoice(
+      'Reopen item',
+      `A ${fmt(item.amount)} expense was recorded when "${item.name}" was completed. Keep it if you are paying again, for example next month. Remove it if it was marked by mistake.`,
+      [
+        { label: 'Keep the expense', value: false, style: 'primary' },
+        { label: 'Remove the expense', value: true },
+      ],
+    );
+  };
 
   // The router removes this modal as soon as navigation starts. Check the
   // actual mounted element instead of a module-level render counter: a counter
@@ -193,9 +143,7 @@ export const renderBills = async () => {
   const setActiveTab = (tab: string) => {
     activeTab = tab;
     document.querySelectorAll('.bills-tab').forEach(el => {
-      const t = (el as HTMLElement).dataset.tab;
-      (el as HTMLElement).classList.toggle('btn-primary', t === tab);
-      (el as HTMLElement).classList.toggle('btn-ghost', t !== tab);
+      el.classList.toggle('active', (el as HTMLElement).dataset.tab === tab);
     });
     renderList();
   };
@@ -232,64 +180,35 @@ export const renderBills = async () => {
     else items = allItems.filter(i => i.status === 'pending');
 
     if (items.length === 0) {
-      list.innerHTML = `<div class="empty-state">No items here yet! ${activeTab !== 'completed' ? 'Click <strong>+ Add Item</strong> to add one.' : ''}</div>`;
+      list.innerHTML = `<div class="empty-state">Nothing here yet. ${activeTab !== 'completed' ? 'Use “Add item” to add one.' : ''}</div>`;
       return;
     }
 
     list.innerHTML = items.map(item => {
       const completed = item.status === 'completed';
-      const overdue = !completed && isOverdue(item.due_date);
-      const soon = !completed && !overdue && isDueSoon(item.due_date);
-      const typeLabel = item.item_type === 'bill' ? '🧾 Bill' : '🛒 To Buy';
-      const typeColor = item.item_type === 'bill' ? 'var(--expense-color)' : 'var(--accent-primary)';
-      const dueBadge = overdue
-        ? `<span style="background:var(--expense-color); color:#fff; padding:2px 8px; border-radius:var(--radius-full); font-size:11px; font-weight:700;">OVERDUE</span>`
-        : soon ? `<span style="background:#f59e0b; color:#000; padding:2px 8px; border-radius:var(--radius-full); font-size:11px; font-weight:700;">DUE SOON</span>` : '';
-      const statusBadge = completed
-        ? `<span style="background:var(--income-color); color:#fff; padding:2px 8px; border-radius:var(--radius-full); font-size:11px; font-weight:700;">COMPLETED</span>`
-        : '';
-
+      const due = completed ? null : dueState(item.due_date);
+      const verb = item.item_type === 'bill' ? 'paid' : 'bought';
       return `
-        <div class="bill-item ${completed ? 'completed' : ''}" data-id="${item.id}" style="
-          display:flex; align-items:flex-start; gap:var(--space-md); padding:var(--space-md) var(--space-lg);
-          border-radius:var(--radius-md); border:1px solid ${completed ? 'var(--border-color)' : overdue ? 'var(--expense-color)' : soon ? '#f59e0b' : 'var(--border-color)'};
-          background:var(--bg-secondary); opacity:${completed ? 0.85 : 1}; transition:all 0.2s ease;
-        ">
-          <!-- Check / Uncheck circle -->
-          ${!completed ? `
-            <button class="btn-check" data-id="${item.id}" title="Mark as ${item.item_type === 'bill' ? 'paid' : 'bought'}"
-              style="width:28px; height:28px; border-radius:50%; border:2px solid ${typeColor}; background:none; cursor:pointer; flex-shrink:0; margin-top:2px; transition:background 0.2s, transform 0.15s; color:${typeColor}; font-size:14px; display:flex; align-items:center; justify-content:center;">
-              ○
-            </button>
-          ` : `
-            <button class="btn-uncheck" data-id="${item.id}" title="Click to mark as pending / reopen"
-              style="width:28px; height:28px; border-radius:50%; background:var(--income-color); border:2px solid var(--income-color); color:#fff; cursor:pointer; flex-shrink:0; margin-top:2px; font-size:14px; display:flex; align-items:center; justify-content:center; transition:opacity 0.2s, transform 0.15s;">
-              ✓
-            </button>
-          `}
-
-          <!-- Info -->
-          <div style="flex:1; min-width:0;">
-            <div style="display:flex; align-items:center; gap:var(--space-sm); flex-wrap:wrap; margin-bottom:4px;">
-              <span style="font-weight:600; font-size:var(--font-base); ${completed ? 'text-decoration:line-through; color:var(--text-muted);' : ''}">${escapeHtml(item.name)}</span>
-              <span style="color:${typeColor}; font-size:var(--font-xs); font-weight:600;">${typeLabel}</span>
-              ${dueBadge}
-              ${statusBadge}
+        <div class="row has-actions bill-item ${completed ? 'done' : ''}" data-id="${item.id}">
+          ${completed
+            ? `<button type="button" class="check done btn-uncheck" data-id="${item.id}" aria-label="Reopen ${escapeHtml(item.name)}" title="Reopen">${icon('check')}</button>`
+            : `<button type="button" class="check btn-check" data-id="${item.id}" aria-label="Mark ${escapeHtml(item.name)} as ${verb}" title="Mark as ${verb}">${icon('check')}</button>`}
+          <div>
+            <div class="row-title">${escapeHtml(item.name)}</div>
+            <div class="row-meta">
+              <span>${item.item_type === 'bill' ? 'Bill' : 'To buy'}</span>
+              <span>${item.due_date ? `Due ${formatDate(item.due_date)}` : 'No due date'}</span>
+              ${item.category_name ? `<span>${escapeHtml(item.category_icon ?? '')} ${escapeHtml(item.category_name)}</span>` : ''}
+              ${due === 'overdue' ? '<span class="badge badge-negative">Overdue</span>' : due === 'soon' ? '<span class="badge badge-warning">Due soon</span>' : ''}
             </div>
-            <div style="display:flex; gap:var(--space-md); flex-wrap:wrap; font-size:var(--font-sm); color:var(--text-muted);">
-              <span>📅 ${fmtDate(item.due_date)}</span>
-              ${item.notes ? `<span title="${escapeHtml(item.notes ?? '')}">📝 ${escapeHtml(item.notes?.substring(0, 40) ?? '')}${(item.notes?.length ?? 0) > 40 ? '…' : ''}</span>` : ''}
-            </div>
+            ${item.notes ? `<div class="row-meta" title="${escapeHtml(item.notes)}">${escapeHtml(item.notes.substring(0, 60))}${item.notes.length > 60 ? '…' : ''}</div>` : ''}
           </div>
-
-          <!-- Amount & Actions -->
-          <div style="text-align:right; flex-shrink:0;">
-            <div style="font-weight:700; font-size:var(--font-lg); color:${completed ? 'var(--text-muted)' : typeColor};">${fmt(item.amount)}</div>
-            <div style="display:flex; gap:6px; margin-top:6px; justify-content:flex-end; align-items:center;">
-              ${completed ? `<span style="font-size:var(--font-xs); color:var(--income-color); margin-right:4px;">Done</span>` : ''}
-              <button class="btn-edit btn btn-ghost btn-sm" data-id="${item.id}" title="Edit item">✏️</button>
-              <button class="btn-delete btn btn-ghost btn-sm" data-id="${item.id}" title="Delete item" style="color:var(--expense-color);">🗑️</button>
-            </div>
+          <div class="row-end">
+            <span class="amount">${fmt(item.amount)}</span>
+            <span class="row-end">
+              <button type="button" class="icon-btn btn-edit" data-id="${item.id}" aria-label="Edit item" title="Edit">${icon('edit')}</button>
+              <button type="button" class="icon-btn danger btn-delete" data-id="${item.id}" aria-label="Delete item" title="Delete">${icon('trash')}</button>
+            </span>
           </div>
         </div>
       `;
@@ -310,8 +229,12 @@ export const renderBills = async () => {
     list.querySelectorAll('.btn-uncheck').forEach(el => {
       el.addEventListener('click', async () => {
         const id = Number((el as HTMLElement).dataset.id);
+        const item = allItems.find(i => i.id === id);
+        if (!item) return;
+        const removePayment = await askRemovePayment(item);
+        if (removePayment === null) return;
         try {
-          await api.updateBill(id, { status: 'pending' });
+          await api.updateBill(id, { status: 'pending', remove_payment: removePayment });
           showToast('Marked as pending!', 'info');
           loadAll();
         } catch { showToast('Failed to reopen item', 'error'); }
@@ -361,13 +284,14 @@ export const renderBills = async () => {
       return;
     }
 
-    title.textContent = item ? 'Edit Item' : 'Add Item';
-    submitBtn.textContent = item ? 'Save Changes' : 'Add Item';
+    title.textContent = item ? 'Edit item' : 'Add item';
+    submitBtn.textContent = item ? 'Save changes' : 'Add item';
 
     if (item) {
       nameEl.value = item.name;
       amtEl.value = String(item.amount);
       dueEl.value = item.due_date ? item.due_date.substring(0, 10) : '';
+      categorySelect.value = item.category_id ? String(item.category_id) : '';
       notesEl.value = item.notes ?? '';
       if (item.item_type === 'to_buy') buyRadio.checked = true;
       else billRadio.checked = true;
@@ -377,12 +301,12 @@ export const renderBills = async () => {
       nameEl.value = '';
       amtEl.value = '';
       dueEl.value = '';
+      categorySelect.value = '';
       notesEl.value = '';
       billRadio.checked = true;
       pendingRadio.checked = true;
     }
 
-    syncRadioStyles();
     billsModal.classList.remove('hidden');
     nameEl.focus();
   };
@@ -416,20 +340,22 @@ export const renderBills = async () => {
       name: nameEl.value.trim(),
       amount: Number(amtEl.value),
       due_date: dueEl.value || null,
-      notes: notesEl.value.trim() || undefined,
+      category_id: categorySelect.value ? Number(categorySelect.value) : null,
+      notes: notesEl.value.trim() || null,
     };
     const status: 'pending' | 'completed' = completedRadio.checked ? 'completed' : 'pending';
 
     try {
       if (editingId !== null) {
-        await api.updateBill(editingId, {
-          item_type: data.item_type,
-          name: data.name,
-          amount: data.amount,
-          due_date: data.due_date,
-          notes: data.notes,
-          status: status,
-        });
+        const id = editingId;
+        const existing = allItems.find(i => i.id === id);
+        let removePayment = false;
+        if (existing?.status === 'completed' && status === 'pending') {
+          const answer = await askRemovePayment(existing);
+          if (answer === null) return;
+          removePayment = answer;
+        }
+        await api.updateBill(id, { ...data, status, remove_payment: removePayment });
         showToast('Item updated!', 'success');
       } else {
         await api.createBill(data);
@@ -447,5 +373,6 @@ export const renderBills = async () => {
   // available. Calling setActiveTab earlier throws at runtime and prevents the
   // Add Item listener (and every subsequent setup step) from being registered.
   setActiveTab('all');
+  loadCategories();
   loadAll();
 };

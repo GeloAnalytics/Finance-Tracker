@@ -1,36 +1,34 @@
 import { api } from '../api.js';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
+import { icon } from '../icons.js';
+import { isDemoMode } from '../demo/demo-state.js';
 
 export const renderAdvisor = async () => {
   const container = document.getElementById('page-container');
   if (!container) return;
 
   container.innerHTML = `
-    <div class="page-header animate-in stagger-1">
+    <div class="page-header">
       <div>
-        <h2 class="page-title">AI Financial Advisor</h2>
-        <p class="page-subtitle">Get personalized financial advice and literacy education.</p>
+        <h2 class="page-title">Advisor</h2>
+        <p class="page-subtitle">Ask about budgets, debt, savings or anything money.</p>
       </div>
-      <button class="btn btn-ghost" id="btn-clear-chat">Clear History</button>
+      <button type="button" class="btn btn-secondary" id="btn-clear-chat">Clear history</button>
     </div>
 
-    <div class="glass-card advisor-chat animate-in stagger-2">
-      
-      <!-- Chat History -->
-      <div id="chat-history" class="advisor-chat-history">
-        <div class="empty-state" style="margin: auto;">
-          <div class="empty-state-icon">⏳</div>
-          <div class="empty-state-text">Loading chat history...</div>
-        </div>
+    <div class="card chat">
+      <div id="chat-history" class="chat-history">
+        <div class="empty-state">Loading chat history…</div>
       </div>
-
-      <!-- Chat Input -->
-      <div class="advisor-chat-composer">
-        <form id="chat-form" class="advisor-chat-form">
-          <input type="text" id="chat-input" class="form-input advisor-chat-input" placeholder="Ask about budgets, investing, savings goals... (Enter to send)" required autocomplete="off">
-          <button type="submit" class="btn btn-primary advisor-chat-submit" id="btn-send-chat">Send 🚀</button>
+      <div class="composer">
+        <form id="chat-form">
+          <input type="text" id="chat-input" class="form-input" placeholder="Ask a question" aria-label="Your question" required autocomplete="off" maxlength="4000">
+          <button type="submit" class="btn btn-primary" id="btn-send-chat" aria-label="Send">${icon('send')}</button>
         </form>
+        <p class="form-hint">${isDemoMode()
+          ? 'Demo answers are built in and stay on this device.'
+          : 'To answer, your question and a summary of your finances are sent to Google Gemini.'}</p>
       </div>
     </div>
   `;
@@ -46,22 +44,11 @@ export const renderAdvisor = async () => {
 
     const isUser = role === 'user';
     const msgEl = document.createElement('div');
-    msgEl.style.display = 'flex';
-    msgEl.style.flexDirection = 'column';
-    msgEl.style.alignItems = isUser ? 'flex-end' : 'flex-start';
-    msgEl.style.maxWidth = '92%';
-    msgEl.style.alignSelf = isUser ? 'flex-end' : 'flex-start';
-    msgEl.style.animation = 'slideUp 0.3s ease';
+    msgEl.className = isUser ? 'message user' : 'message';
 
     const bubble = document.createElement('div');
-    bubble.style.padding = 'var(--space-md)';
-    bubble.style.border = `1px solid ${isUser ? 'transparent' : 'var(--border-light)'}`;
-    bubble.style.background = isUser ? 'var(--text-primary)' : 'var(--bg-surface)';
-    bubble.style.color = isUser ? 'var(--bg-deep)' : 'var(--text-primary)';
-    bubble.style.lineHeight = '1.6';
-    // Visually differentiate user vs AI bubbles with asymmetric corners
-    bubble.style.borderRadius = isUser ? '12px 12px 2px 12px' : '2px 12px 12px 12px';
-    
+    bubble.className = 'bubble';
+
     // Parse Markdown, then sanitize before inserting — content may originate
     // from user input or from the AI model, neither of which is trusted HTML.
     try {
@@ -71,22 +58,12 @@ export const renderAdvisor = async () => {
       bubble.textContent = content;
     }
     
-    // Quick fix for markdown p tags margins inside chat bubbles
-    Array.from(bubble.getElementsByTagName('p')).forEach(p => {
-      p.style.margin = '0 0 8px 0';
-      p.style.wordBreak = 'break-word';
-    });
-    const lastP = bubble.querySelector('p:last-child');
-    if (lastP) (lastP as HTMLElement).style.margin = '0';
-
-    const avatar = document.createElement('div');
-    avatar.style.fontSize = 'var(--font-xs)';
-    avatar.style.color = 'var(--text-muted)';
-    avatar.style.marginTop = 'var(--space-xs)';
-    avatar.textContent = isUser ? 'You' : '🤖 AI Advisor';
+    const author = document.createElement('div');
+    author.className = 'message-author';
+    author.textContent = isUser ? 'You' : 'Advisor';
 
     msgEl.appendChild(bubble);
-    msgEl.appendChild(avatar);
+    msgEl.appendChild(author);
     chatHistoryEl.appendChild(msgEl);
     
     // Scroll to bottom
@@ -100,20 +77,9 @@ export const renderAdvisor = async () => {
 
     const indicator = document.createElement('div');
     indicator.id = 'typing-indicator';
-    indicator.style.display = 'flex';
-    indicator.style.alignItems = 'center';
-    indicator.style.gap = 'var(--space-sm)';
-    indicator.style.color = 'var(--text-muted)';
-    indicator.style.fontSize = 'var(--font-sm)';
-    indicator.style.animation = 'slideUp 0.3s ease';
-    indicator.style.padding = 'var(--space-xs) 0';
-    indicator.innerHTML = `
-      <div style="display:inline-flex; gap: 5px; align-items: center; padding: 10px 14px; border-radius: 2px 12px 12px 12px; background: var(--bg-surface); border: 1px solid var(--border-light);">
-        <span style="width:8px; height:8px; border-radius:50%; background:var(--text-muted); animation: dotPulse 1.2s ease infinite; display:inline-block;"></span>
-        <span style="width:8px; height:8px; border-radius:50%; background:var(--text-muted); animation: dotPulse 1.2s ease infinite 0.3s; display:inline-block;"></span>
-        <span style="width:8px; height:8px; border-radius:50%; background:var(--text-muted); animation: dotPulse 1.2s ease infinite 0.6s; display:inline-block;"></span>
-      </div>
-    `;
+    indicator.className = 'bubble typing';
+    indicator.setAttribute('aria-label', 'Advisor is typing');
+    indicator.innerHTML = '<span></span><span></span><span></span>';
     chatHistoryEl.appendChild(indicator);
     chatHistoryEl.scrollTop = chatHistoryEl.scrollHeight;
     return indicator;
@@ -127,12 +93,21 @@ export const renderAdvisor = async () => {
       if (history.length === 0) {
         if (chatHistoryEl) {
           chatHistoryEl.innerHTML = `
-            <div class="empty-state" style="margin: auto;">
-              <div class="empty-state-icon">🤖</div>
-              <div class="empty-state-text">Hello! I'm your AI Financial Advisor.</div>
-              <p style="color: var(--text-muted); margin-top: var(--space-sm);">Ask me anything about your finances — budgeting, debt payoff, investing, savings goals, and more.</p>
+            <div class="empty-state">
+              <h3>What would you like to know?</h3>
+              <div class="chips" style="justify-content: center;">
+                ${['How should I budget my salary?', 'Which debt do I pay first?', 'How big should my emergency fund be?']
+                  .map(q => `<button type="button" class="chip suggestion">${q}</button>`).join('')}
+              </div>
             </div>
           `;
+          chatHistoryEl.querySelectorAll<HTMLButtonElement>('.suggestion').forEach(chip => {
+            chip.addEventListener('click', () => {
+              const input = document.getElementById('chat-input') as HTMLInputElement;
+              input.value = chip.textContent ?? '';
+              (document.getElementById('chat-form') as HTMLFormElement).requestSubmit();
+            });
+          });
         }
         return;
       }
@@ -142,7 +117,7 @@ export const renderAdvisor = async () => {
       }
     } catch (err) {
       console.error(err);
-      if (chatHistoryEl) chatHistoryEl.innerHTML = '<div class="empty-state" style="color: var(--expense-color);">Failed to load chat history. Please refresh the page.</div>';
+      if (chatHistoryEl) chatHistoryEl.innerHTML = '<div class="empty-state negative">Failed to load chat history. Please refresh the page.</div>';
     }
   };
 
@@ -155,7 +130,6 @@ export const renderAdvisor = async () => {
 
     input.value = '';
     btn.disabled = true;
-    btn.textContent = '...';
     await appendMessage('user', message);
 
     const typingIndicator = showTypingIndicator();
@@ -171,7 +145,6 @@ export const renderAdvisor = async () => {
       appendMessage('advisor', 'Sorry, I encountered an error while processing your request. Please try again.');
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Send 🚀';
       input.focus();
     }
   });

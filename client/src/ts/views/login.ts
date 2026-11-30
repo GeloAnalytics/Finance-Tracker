@@ -4,109 +4,60 @@ export function renderLoginScreen(onSuccess: (user: User) => void, initialTab: '
   const app = document.getElementById('app');
   if (!app) return;
 
-  const loginDisplay = initialTab === 'login' ? 'display: flex;' : 'display: none;';
-  const registerDisplay = initialTab === 'register' ? 'display: flex;' : 'display: none;';
+  const hidden = (tab: 'login' | 'register') => (initialTab === tab ? '' : 'hidden');
 
   app.innerHTML = `
-    <div class="login-screen">
-      <div class="login-card glass-card">
-        <div class="logo login-logo">
-          <span class="logo-icon">💰</span>
-          <h1 class="logo-text">FinanceWise</h1>
+    <div class="welcome">
+      <section class="welcome-brand">
+        <div class="brand"><span class="brand-mark">₱</span> OneHarbor</div>
+        <div>
+          <h1 class="welcome-title">Your money, in order.</h1>
+          <p class="welcome-lede">Sign in to see your balances, upcoming bills and goals.</p>
         </div>
+        <div><button type="button" id="btn-back-landing" class="btn btn-on-navy btn-sm">Back to start</button></div>
+      </section>
 
-        <div class="auth-tabs">
-          <button id="tab-login" class="auth-tab ${initialTab === 'login' ? 'active' : ''}">Log In</button>
-          <button id="tab-register" class="auth-tab ${initialTab === 'register' ? 'active' : ''}">Create Account</button>
+      <section class="welcome-panel">
+        <div class="auth-card">
+          <div class="segmented">
+            <button type="button" id="tab-login" class="${initialTab === 'login' ? 'active' : ''}">Log in</button>
+            <button type="button" id="tab-register" class="${initialTab === 'register' ? 'active' : ''}">Create account</button>
+          </div>
+
+          <form id="login-form" class="form ${hidden('login')}">
+            <div class="form-group">
+              <label class="form-label" for="login-identifier">Username or email</label>
+              <input type="text" id="login-identifier" class="form-input" required autocomplete="username" autocapitalize="none" autofocus />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="login-password">Password</label>
+              <input type="password" id="login-password" class="form-input" required autocomplete="current-password" />
+            </div>
+            <p id="login-error" class="form-error hidden" role="alert"></p>
+            <button type="submit" class="btn btn-primary btn-lg btn-block" id="login-submit">Log in</button>
+          </form>
+
+          <form id="register-form" class="form ${hidden('register')}">
+            <div class="form-group">
+              <label class="form-label" for="register-username">Username</label>
+              <input type="text" id="register-username" class="form-input" required minlength="3" maxlength="50"
+                pattern="[A-Za-z0-9_.\\-]+" title="Letters, numbers, underscores, dots or hyphens"
+                autocapitalize="none" autocomplete="username" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="register-email">Email address</label>
+              <input type="email" id="register-email" class="form-input" required autocomplete="email" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="register-password">Password</label>
+              <input type="password" id="register-password" class="form-input" required minlength="8" autocomplete="new-password" />
+              <span class="form-hint">At least 8 characters.</span>
+            </div>
+            <p id="register-error" class="form-error hidden" role="alert"></p>
+            <button type="submit" class="btn btn-primary btn-lg btn-block" id="register-submit">Create account</button>
+          </form>
         </div>
-
-        <!-- Login Form -->
-        <form id="login-form" class="auth-form" style="${loginDisplay}">
-          <p class="login-subtitle" id="login-subtitle">Welcome back! Sign in to access your financial dashboard.</p>
-
-          <div class="form-group" id="identifier-group">
-            <label class="form-label" for="login-identifier">Username or Email</label>
-            <input
-              type="text"
-              id="login-identifier"
-              class="form-input"
-              placeholder="e.g. alex or alex@example.com"
-              required
-              autocomplete="username"
-              autofocus
-            />
-          </div>
-
-          <div class="form-group">
-            <label class="form-label" for="login-password">Password</label>
-            <input
-              type="password"
-              id="login-password"
-              class="form-input"
-              placeholder="••••••••"
-              required
-              autocomplete="current-password"
-            />
-          </div>
-
-          <button type="submit" class="btn btn-primary login-submit" id="login-submit">Log In →</button>
-          <p id="login-error" class="login-error" style="display:none;"></p>
-
-          <p style="text-align:center; margin-top: var(--space-sm); font-size: var(--font-sm); color: var(--text-muted);">
-            Have an older password-only account?
-            <a href="#" id="toggle-owner-login" style="color: var(--accent-primary); text-decoration: none;">Use owner login</a>
-          </p>
-        </form>
-
-        <!-- Register Form -->
-        <form id="register-form" class="auth-form" style="${registerDisplay}">
-          <p class="login-subtitle">Create your personal account to track finances privately.</p>
-
-          <div class="form-group">
-            <label class="form-label" for="register-username">Username</label>
-            <input
-              type="text"
-              id="register-username"
-              class="form-input"
-              placeholder="e.g. alex"
-              required
-              autocomplete="username"
-            />
-          </div>
-
-          <div class="form-group">
-            <label class="form-label" for="register-email">Email Address</label>
-            <input
-              type="email"
-              id="register-email"
-              class="form-input"
-              placeholder="alex@example.com"
-              required
-              autocomplete="email"
-            />
-          </div>
-
-          <div class="form-group">
-            <label class="form-label" for="register-password">Password (min 6 characters)</label>
-            <input
-              type="password"
-              id="register-password"
-              class="form-input"
-              placeholder="••••••••"
-              required
-              minlength="6"
-              autocomplete="new-password"
-            />
-          </div>
-
-          <button type="submit" class="btn btn-primary login-submit" id="register-submit">Create Account →</button>
-          <p id="register-error" class="login-error" style="display:none;"></p>
-        </form>
-
-        <div class="auth-footer">
-          <button id="btn-back-landing" class="btn btn-ghost btn-sm">← Back to Home</button>
-        </div>
-      </div>
+      </section>
     </div>
   `;
 
@@ -117,48 +68,17 @@ export function renderLoginScreen(onSuccess: (user: User) => void, initialTab: '
   const backLandingBtn = document.getElementById('btn-back-landing') as HTMLButtonElement;
 
   const showTab = (tab: 'login' | 'register') => {
-    if (tab === 'login') {
-      tabLogin.classList.add('active');
-      tabRegister.classList.remove('active');
-      loginForm.style.display = 'flex';
-      registerForm.style.display = 'none';
-      (document.getElementById('login-identifier') as HTMLInputElement)?.focus();
-    } else {
-      tabRegister.classList.add('active');
-      tabLogin.classList.remove('active');
-      registerForm.style.display = 'flex';
-      loginForm.style.display = 'none';
-      (document.getElementById('register-username') as HTMLInputElement)?.focus();
-    }
+    const isLogin = tab === 'login';
+    tabLogin.classList.toggle('active', isLogin);
+    tabRegister.classList.toggle('active', !isLogin);
+    loginForm.classList.toggle('hidden', !isLogin);
+    registerForm.classList.toggle('hidden', isLogin);
+    (document.getElementById(isLogin ? 'login-identifier' : 'register-username') as HTMLInputElement)?.focus();
   };
 
   tabLogin?.addEventListener('click', () => showTab('login'));
   tabRegister?.addEventListener('click', () => showTab('register'));
   backLandingBtn?.addEventListener('click', () => window.location.reload());
-
-  // ── Owner login toggle (password-only mode) ────────────────────────────────
-  let ownerMode = false;
-  const toggleLink = document.getElementById('toggle-owner-login') as HTMLAnchorElement;
-  const identifierGroup = document.getElementById('identifier-group') as HTMLElement;
-  const identifierInput = document.getElementById('login-identifier') as HTMLInputElement;
-  const loginSubtitle = document.getElementById('login-subtitle') as HTMLElement;
-
-  toggleLink?.addEventListener('click', (e) => {
-    e.preventDefault();
-    ownerMode = !ownerMode;
-    if (ownerMode) {
-      identifierGroup.style.display = 'none';
-      identifierInput.value = '';
-      identifierInput.required = false;
-      loginSubtitle.textContent = 'Enter your owner password to sign in.';
-      toggleLink.textContent = 'Use normal login';
-    } else {
-      identifierGroup.style.display = 'block';
-      identifierInput.required = true;
-      loginSubtitle.textContent = 'Welcome back! Sign in to access your financial dashboard.';
-      toggleLink.textContent = 'Use owner login';
-    }
-  });
 
   // ── Login submission ───────────────────────────────────────────────────────
   loginForm.addEventListener('submit', async (e) => {
@@ -167,21 +87,20 @@ export function renderLoginScreen(onSuccess: (user: User) => void, initialTab: '
     const submitBtn = document.getElementById('login-submit') as HTMLButtonElement;
     const errorEl = document.getElementById('login-error') as HTMLElement;
 
-    errorEl.style.display = 'none';
+    errorEl.classList.add('hidden');
     submitBtn.disabled = true;
     submitBtn.textContent = 'Signing in…';
 
     try {
-      // In owner mode, pass empty string as identifier — the server fallback handles it
-      const identifier = ownerMode ? '' : identifierInput.value;
-      const user = await login(identifier, passwordInput.value);
+      const identifierInput = document.getElementById('login-identifier') as HTMLInputElement;
+      const user = await login(identifierInput.value, passwordInput.value);
       onSuccess(user);
     } catch (err: any) {
       errorEl.textContent = err.message || 'Login failed';
-      errorEl.style.display = 'block';
+      errorEl.classList.remove('hidden');
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = 'Log In →';
+      submitBtn.textContent = 'Log in';
     }
   });
 
@@ -194,7 +113,7 @@ export function renderLoginScreen(onSuccess: (user: User) => void, initialTab: '
     const submitBtn = document.getElementById('register-submit') as HTMLButtonElement;
     const errorEl = document.getElementById('register-error') as HTMLElement;
 
-    errorEl.style.display = 'none';
+    errorEl.classList.add('hidden');
     submitBtn.disabled = true;
     submitBtn.textContent = 'Creating account…';
 
@@ -203,10 +122,10 @@ export function renderLoginScreen(onSuccess: (user: User) => void, initialTab: '
       onSuccess(user);
     } catch (err: any) {
       errorEl.textContent = err.message || 'Registration failed';
-      errorEl.style.display = 'block';
+      errorEl.classList.remove('hidden');
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = 'Create Account →';
+      submitBtn.textContent = 'Create account';
     }
   });
 }

@@ -1,0 +1,4 @@
+# Needed by the Linux build runner
+client/android/gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary
