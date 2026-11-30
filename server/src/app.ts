@@ -21,6 +21,14 @@ dotenv.config();
 
 export const app = express();
 
+// Behind a hosting proxy req.ip is the proxy unless Express is told to read
+// X-Forwarded-For; without this every visitor shares one rate-limit bucket.
+// TRUST_PROXY is the number of proxy hops (or any Express "trust proxy" value).
+const trustProxy = process.env.TRUST_PROXY ?? (process.env.VERCEL || process.env.RENDER ? '1' : '');
+if (trustProxy) {
+  app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
+}
+
 // Vercel runs this Express app as a serverless function rather than through
 // src/index.ts. Initialize the schema once per warm function so a fresh
 // database is ready before the first request. Render still uses index.ts and
@@ -28,7 +36,11 @@ export const app = express();
 let vercelDatabaseReady: Promise<void> | null = null;
 const ensureVercelDatabase = (): Promise<void> => {
   if (!vercelDatabaseReady) {
-    vercelDatabaseReady = initializeDatabase();
+    vercelDatabaseReady = initializeDatabase().catch(err => {
+      // Do not cache a failure: the next request should try again.
+      vercelDatabaseReady = null;
+      throw err;
+    });
   }
   return vercelDatabaseReady;
 };
@@ -46,12 +58,15 @@ if (process.env.VERCEL) {
 }
 
 // Middleware
-const vercelOrigin = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '';
-const configuredOrigins = [process.env.CLIENT_ORIGIN, vercelOrigin]
+const vercelOrigins = [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL]
+  .filter(Boolean)
+  .map(host => `https://${host}`);
+const configuredOrigins = [process.env.CLIENT_ORIGIN, ...vercelOrigins]
   .filter(Boolean)
   .join(',') || 'http://localhost:5173';
-const allowedOrigins = configuredOrigins
-  .split(',')
+// The Android app's WebView serves the bundled client from this origin.
+const NATIVE_APP_ORIGIN = 'https://localhost';
+const allowedOrigins = [...configuredOrigins.split(','), NATIVE_APP_ORIGIN]
   .map(o => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
@@ -154,7 +169,7 @@ app.get('/api/health', async (_req, res) => {
     status: 'ok',
     version: 'v2-autoinit',
     timestamp: new Date().toISOString(),
-    name: 'FinanceWise API',
+    name: 'OneHarbor API',
     database,
   });
 });

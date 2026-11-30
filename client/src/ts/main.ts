@@ -1,3 +1,5 @@
+import '@fontsource-variable/bricolage-grotesque';
+import '@fontsource-variable/plus-jakarta-sans';
 import { initRouter, registerRoute } from './router.js';
 import { renderDashboard } from './views/dashboard.js';
 import { renderTransactions } from './views/transactions.js';
@@ -11,42 +13,24 @@ import { renderLandingScreen } from './views/landing.js';
 import { checkSession, logout, User } from './auth.js';
 import { initCalculator } from './calculator.js';
 import { isDemoMode, enterDemoMode, exitDemoMode } from './demo/demo-state.js';
-
-// Setup Mobile Menu Toggle
-const setupMobileMenu = () => {
-  const menuToggle = document.getElementById('menu-toggle');
-  const sidebar = document.getElementById('sidebar');
-  if (menuToggle && sidebar) {
-    menuToggle.addEventListener('click', () => {
-      sidebar.classList.toggle('open');
-    });
-  }
-};
+import { escapeHtml } from './utils/sanitize.js';
+import { setupNativeShell } from './platform.js';
+import { hydrateIcons, icon, IconName } from './icons.js';
 
 // Global Toast utility
 export const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
   const container = document.getElementById('toast-container');
   if (!container) return;
 
-  const icons: Record<string, string> = { success: '✓', error: '✕', info: 'ℹ' };
+  const icons: Record<string, IconName> = { success: 'check', error: 'close', info: 'info' };
 
   const toast = document.createElement('div');
   toast.className = `toast toast-${type}`;
-  toast.style.display = 'flex';
-  toast.style.alignItems = 'center';
-  toast.style.gap = '10px';
-  toast.innerHTML = `<span style="font-weight:800; flex-shrink:0;">${icons[type]}</span><span>${message}</span>`;
-
+  toast.innerHTML = `${icon(icons[type])}<span>${escapeHtml(message)}</span>`;
   container.appendChild(toast);
 
-  // Dismiss after 4 seconds (longer for error)
-  const delay = type === 'error' ? 5000 : 3500;
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transform = 'translateX(50px)';
-    toast.style.transition = 'all 0.3s ease';
-    setTimeout(() => toast.remove(), 300);
-  }, delay);
+  // Errors stay a little longer.
+  setTimeout(() => toast.remove(), type === 'error' ? 5000 : 3500);
 };
 
 // Register Routes
@@ -58,24 +42,46 @@ registerRoute('savings', renderSavings);
 registerRoute('advisor', renderAdvisor);
 registerRoute('bills', renderBills);
 
+const MORE_PAGES = ['bills', 'debts', 'savings', 'advisor'];
+
+// The bottom tab bar's "More" sheet.
+const setupMoreSheet = () => {
+  const sheet = document.getElementById('more-sheet');
+  const tab = document.getElementById('tab-more');
+  if (!sheet || !tab) return;
+  const close = () => sheet.classList.add('hidden');
+  tab.addEventListener('click', () => sheet.classList.remove('hidden'));
+  sheet.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement;
+    if (target === sheet || target.closest('[data-close-sheet], a')) close();
+  });
+
+  const highlight = () => tab.classList.toggle('active', MORE_PAGES.includes(window.location.hash.slice(1).split('?')[0]));
+  window.addEventListener('hashchange', highlight);
+  highlight();
+};
+
 const setupLogout = (demo: boolean, user?: User) => {
-  const btn = document.getElementById('btn-logout');
-  if (btn) btn.textContent = demo ? 'Exit Demo' : 'Log out';
-  btn?.addEventListener('click', async () => {
-    if (demo) {
-      exitDemoMode();
-    } else {
-      await logout();
-    }
-    window.location.reload();
+  document.querySelectorAll('[data-logout-label]').forEach((label) => {
+    label.textContent = demo ? 'Exit demo' : 'Log out';
+  });
+  document.querySelectorAll('[data-logout]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (demo) {
+        exitDemoMode();
+      } else {
+        await logout();
+      }
+      window.location.reload();
+    });
   });
 
   const userBadge = document.getElementById('sidebar-user-badge');
   if (userBadge) {
     if (demo) {
-      userBadge.innerHTML = '👤 <strong>Demo Mode</strong>';
+      userBadge.innerHTML = '<strong>Demo mode</strong><small>Sample data only</small>';
     } else if (user) {
-      userBadge.innerHTML = `👤 <strong>${user.username}</strong><br/><span style="font-size: 0.75rem; color: var(--text-muted);">${user.email}</span>`;
+      userBadge.innerHTML = `<strong>${escapeHtml(user.username)}</strong><small>${escapeHtml(user.email)}</small>`;
     }
   }
 };
@@ -88,8 +94,8 @@ const injectDemoBanner = () => {
   if (!mainContent || document.getElementById('demo-banner')) return;
   mainContent.insertAdjacentHTML('afterbegin', `
     <div id="demo-banner" class="demo-banner">
-      <span>🎭 <strong>Demo Mode</strong> — sample data only, nothing here is saved to a real account.</span>
-      <button id="btn-exit-demo-banner" class="btn btn-ghost btn-sm">Exit Demo</button>
+      <span><strong>Demo mode.</strong> Sample data, nothing is saved to an account.</span>
+      <button type="button" id="btn-exit-demo-banner" class="btn btn-secondary btn-sm">Exit demo</button>
     </div>
   `);
   document.getElementById('btn-exit-demo-banner')?.addEventListener('click', () => {
@@ -102,10 +108,14 @@ const injectDemoBanner = () => {
 document.addEventListener('DOMContentLoaded', async () => {
   const app = document.getElementById('app');
   const appShellHTML = app?.innerHTML || '';
+  // Hide the empty shell while the session is being checked.
+  if (app) app.innerHTML = '';
+  void setupNativeShell();
 
   const startApp = (demo: boolean, user?: User) => {
     if (app) app.innerHTML = appShellHTML;
-    setupMobileMenu();
+    hydrateIcons();
+    setupMoreSheet();
     setupLogout(demo, user);
     initCalculator();
     initRouter();

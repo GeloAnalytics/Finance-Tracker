@@ -2,56 +2,73 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="FinanceWise — Your personal finance tracker with AI-powered financial advisor. Track income, expenses, budgets, debts, and savings goals." />
-  <title>FinanceWise — Personal Finance Tracker</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#172b4d" />
+  <meta name="description" content="OneHarbor — track income, expenses, bills, budgets, debts and savings goals in pesos, with an AI financial advisor." />
+  <title>OneHarbor — Personal Finance Tracker</title>
   <link rel="stylesheet" href="/src/css/index.css" />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💰</text></svg>" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 </head>
 <body>
-  <div id="app">
-    <!-- Sidebar Navigation -->
-    <nav id="sidebar" class="sidebar">
-      <div class="sidebar-header">
-        <div class="logo">
-          <span class="logo-icon">💰</span>
-          <h1 class="logo-text">FinanceWise</h1>
-        </div>
-      </div>
+  <div id="app" class="app">
+    <!-- Side rail (wide screens) -->
+    <nav id="sidebar" class="sidebar" aria-label="Main">
+      <div class="brand"><span class="brand-mark">₱</span> OneHarbor</div>
       <ul class="nav-links">
-        <li><a href="#dashboard" class="nav-link active" data-page="dashboard"><span class="nav-icon">📊</span><span class="nav-label">Dashboard</span></a></li>
-        <li><a href="#transactions" class="nav-link" data-page="transactions"><span class="nav-icon">💰</span><span class="nav-label">Transactions</span></a></li>
-        <li><a href="#budget" class="nav-link" data-page="budget"><span class="nav-icon">📋</span><span class="nav-label">Budget</span></a></li>
-        <li><a href="#bills" class="nav-link" data-page="bills"><span class="nav-icon">🧾</span><span class="nav-label">Bills & Payments</span></a></li>
-        <li><a href="#debts" class="nav-link" data-page="debts"><span class="nav-icon">💳</span><span class="nav-label">Debt Tracker</span></a></li>
-        <li><a href="#savings" class="nav-link" data-page="savings"><span class="nav-icon">🎯</span><span class="nav-label">Savings Goals</span></a></li>
-        <li><a href="#advisor" class="nav-link" data-page="advisor"><span class="nav-icon">🤖</span><span class="nav-label">AI Advisor</span></a></li>
+        <li><a href="#dashboard" class="side-link nav-link active" data-page="dashboard"><span data-icon="overview"></span>Overview</a></li>
+        <li><a href="#transactions" class="side-link nav-link" data-page="transactions"><span data-icon="activity"></span>Transactions</a></li>
+        <li><a href="#budget" class="side-link nav-link" data-page="budget"><span data-icon="budget"></span>Budget</a></li>
+        <li><a href="#bills" class="side-link nav-link" data-page="bills"><span data-icon="bills"></span>Bills &amp; Payments</a></li>
+        <li><a href="#debts" class="side-link nav-link" data-page="debts"><span data-icon="debts"></span>Debts</a></li>
+        <li><a href="#savings" class="side-link nav-link" data-page="savings"><span data-icon="savings"></span>Savings Goals</a></li>
+        <li><a href="#advisor" class="side-link nav-link" data-page="advisor"><span data-icon="advisor"></span>Advisor</a></li>
       </ul>
       <div class="sidebar-footer">
-        <div id="sidebar-user-badge" class="sidebar-user-badge"></div>
-        <button id="btn-logout" class="btn btn-ghost sidebar-logout">Log out</button>
-        <div class="sidebar-footer-text">Built with 💜 for your financial future</div>
+        <button type="button" class="side-link" data-open-calculator><span data-icon="calculator"></span>Calculator</button>
+        <div id="sidebar-user-badge" class="user-badge"></div>
+        <button type="button" class="side-link" data-logout><span data-icon="logout"></span><span data-logout-label>Log out</span></button>
       </div>
     </nav>
 
-    <!-- Mobile Header -->
-    <header id="mobile-header" class="mobile-header">
-      <button id="menu-toggle" class="menu-toggle" aria-label="Toggle menu">☰</button>
-      <span class="mobile-logo">💰 FinanceWise</span>
+    <!-- Top bar (narrow screens) -->
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">₱</span> OneHarbor</div>
+      <button type="button" class="icon-btn" data-open-calculator aria-label="Open calculator"><span data-icon="calculator" data-size="20"></span></button>
     </header>
 
-    <!-- Main Content -->
     <main id="main-content" class="main-content">
       <div id="page-container" class="page-container"></div>
     </main>
+
+    <!-- Bottom tabs (narrow screens) -->
+    <nav class="tabbar" aria-label="Main">
+      <a href="#dashboard" class="tab nav-link active" data-page="dashboard"><span data-icon="overview" data-size="20"></span><span>Overview</span></a>
+      <a href="#transactions" class="tab nav-link" data-page="transactions"><span data-icon="activity" data-size="20"></span><span>Activity</span></a>
+      <a href="#transactions?new=1" class="tab tab-add" aria-label="Add transaction"><span data-icon="add" data-size="24"></span></a>
+      <a href="#budget" class="tab nav-link" data-page="budget"><span data-icon="budget" data-size="20"></span><span>Budget</span></a>
+      <button type="button" class="tab" id="tab-more" aria-haspopup="dialog"><span data-icon="more" data-size="20"></span><span>More</span></button>
+    </nav>
+
+    <div class="modal-overlay hidden" id="more-sheet">
+      <div class="modal-content" role="dialog" aria-label="More">
+        <div class="modal-header">
+          <h3 class="modal-title">More</h3>
+          <button type="button" class="icon-btn" data-close-sheet aria-label="Close"><span data-icon="close"></span></button>
+        </div>
+        <div class="modal-body">
+          <ul class="sheet-list">
+            <li><a href="#bills"><span data-icon="bills"></span>Bills &amp; Payments</a></li>
+            <li><a href="#debts"><span data-icon="debts"></span>Debts</a></li>
+            <li><a href="#savings"><span data-icon="savings"></span>Savings Goals</a></li>
+            <li><a href="#advisor"><span data-icon="advisor"></span>Advisor</a></li>
+            <li><button type="button" data-logout><span data-icon="logout"></span><span data-logout-label>Log out</span></button></li>
+          </ul>
+        </div>
+      </div>
+    </div>
   </div>
 
-
-  <!-- Toast Container -->
-  <div id="toast-container" class="toast-container"></div>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <script type="module" src="/src/ts/main.ts"></script>
 </body>

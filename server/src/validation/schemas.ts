@@ -113,6 +113,8 @@ export const updateBillSchema = z.object({
   category_id: z.coerce.number().int().positive().nullable().optional(),
   status: z.enum(['pending', 'completed']).optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
+  // With status 'pending': also delete the expense recorded when it was paid.
+  remove_payment: z.boolean().optional(),
 });
 
 // Advisor schema

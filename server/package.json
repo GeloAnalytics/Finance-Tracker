@@ -1,7 +1,7 @@
 {
-  "name": "financewise-server",
+  "name": "oneharbor-server",
   "version": "1.0.0",
-  "description": "FinanceWise API Server — Personal Finance Tracker & AI Advisor",
+  "description": "OneHarbor API Server — Personal Finance Tracker & AI Advisor",
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
@@ -14,7 +14,8 @@
     "migrate:down": "node scripts/migrate.cjs down",
     "migrate:create": "node scripts/migrate.cjs create",
     "promote-user": "tsx src/scripts/promote-user.ts",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test:db": "node scripts/smoke-db.cjs"
   },
   "dependencies": {
     "@google/genai": "^1.51.0",

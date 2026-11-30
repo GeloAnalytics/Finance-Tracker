@@ -7,3 +7,7 @@ coverage/
 .vercel/
 .agents/
 skills-lock.json
+
+# Android signing material must never be committed
+*.keystore
+*.jks

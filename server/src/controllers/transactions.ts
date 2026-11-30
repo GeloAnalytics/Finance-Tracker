@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
+import { getToday } from '../utils/dates';
 
 const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
@@ -89,7 +90,7 @@ export async function createTransaction(req: Request, res: Response) {
     const result = await pool.query(
       `INSERT INTO transactions (user_id, type, amount, category_id, description, date) 
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [userId, type, amount, category_id || null, description || null, date || new Date().toISOString().split('T')[0]]
+      [userId, type, amount, category_id || null, description || null, date || getToday(req)]
     );
 
     // Fetch with category info

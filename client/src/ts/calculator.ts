@@ -9,6 +9,7 @@ import {
   inputBackspace,
   toggleSign,
 } from './utils/calculator-engine.js';
+import { icon } from './icons.js';
 
 let state: CalcState = initialState();
 
@@ -28,11 +29,10 @@ export function initCalculator() {
   if (document.getElementById('calc-widget')) return;
 
   document.body.insertAdjacentHTML('beforeend', `
-    <button id="calc-toggle" class="calc-fab" title="Calculator" aria-label="Open calculator">🧮</button>
     <div id="calc-widget" class="calc-widget hidden">
       <div class="calc-header">
         <span>Calculator</span>
-        <button id="calc-close" class="modal-close">&times;</button>
+        <button type="button" id="calc-close" class="icon-btn" aria-label="Close calculator">${icon('close')}</button>
       </div>
       <div id="calc-display" class="calc-display">0</div>
       <div class="calc-grid">
@@ -60,9 +60,10 @@ export function initCalculator() {
   `);
 
   const widget = document.getElementById('calc-widget');
-  const toggleBtn = document.getElementById('calc-toggle');
 
-  toggleBtn?.addEventListener('click', () => widget?.classList.toggle('hidden'));
+  document.querySelectorAll('[data-open-calculator]').forEach((button) => {
+    button.addEventListener('click', () => widget?.classList.toggle('hidden'));
+  });
   document.getElementById('calc-close')?.addEventListener('click', () => widget?.classList.add('hidden'));
 
   widget?.querySelectorAll<HTMLButtonElement>('[data-digit]').forEach((btn) => {

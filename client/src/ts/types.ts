@@ -1,4 +1,4 @@
-// FinanceWise — Shared TypeScript Interfaces (Client)
+// OneHarbor — Shared TypeScript Interfaces (Client)
 
 export interface Category {
   id: number;
@@ -142,6 +142,8 @@ export interface BillItem {
   category_icon?: string;
   status: 'pending' | 'completed';
   notes: string | null;
+  /** The expense recorded when this item was paid, if any. */
+  paid_transaction_id?: number | null;
   created_at: string;
 }
 
@@ -157,13 +159,19 @@ export interface CreateBillDTO {
   amount: number;
   due_date?: string | null;
   category_id?: number | null;
-  notes?: string;
+  notes?: string | null;
 }
 
-export type UpdateBillDTO = Partial<CreateBillDTO> & { status?: 'pending' | 'completed' };
+export type UpdateBillDTO = Partial<CreateBillDTO> & {
+  status?: 'pending' | 'completed';
+  /** With status 'pending': also delete the recorded expense. */
+  remove_payment?: boolean;
+};
 
 export interface PayoffPlan {
   method: 'snowball' | 'avalanche';
+  /** False when the payments never clear the debts within 30 years. */
+  payable: boolean;
   total_months: number;
   total_interest: number;
   total_paid: number;

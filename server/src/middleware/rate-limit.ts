@@ -4,6 +4,8 @@ interface RateLimitOptions {
   windowMs: number;
   max: number;
   message: string;
+  /** Defaults to the client IP. */
+  key?: (req: Request) => string;
 }
 
 export function createRateLimiter(options: RateLimitOptions) {
@@ -26,7 +28,7 @@ export function createRateLimiter(options: RateLimitOptions) {
 
   return (req: Request, res: Response, next: NextFunction) => {
     const now = Date.now();
-    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = options.key?.(req) || req.ip || req.socket.remoteAddress || 'unknown';
     const current = store.get(key);
 
     if (!current || current.resetAt <= now) {
@@ -58,6 +60,14 @@ export const loginRateLimit = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 20,
   message: 'Too many login attempts. Please try again later.',
+});
+
+// Each chat message costs a Gemini call, so cap it per account.
+export const advisorRateLimit = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 20,
+  message: 'Too many advisor messages. Please wait a few minutes.',
+  key: req => (req.user ? `user:${req.user.id}` : ''),
 });
 
 export const registerRateLimit = createRateLimiter({

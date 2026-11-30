@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
-import { DebtPayoffPlan } from '../types';
+import { calculatePayoff } from '../services/payoff';
 
 // GET /api/debts
 export async function getDebts(req: Request, res: Response) {
@@ -134,98 +134,16 @@ export async function getPayoffPlan(req: Request, res: Response) {
 
     const debtsResult = await pool.query(query, params);
 
-    if (debtsResult.rows.length === 0) {
-      return res.json({ method, total_months: 0, total_interest: 0, total_paid: 0, order: [], monthly_schedule: [] });
-    }
-
-    // Clone debts for calculation
-    const debts = debtsResult.rows.map((d: any) => ({
-      name: d.name,
-      balance: parseFloat(d.current_balance),
-      rate: parseFloat(d.interest_rate) / 100 / 12, // monthly rate
-      minPayment: parseFloat(d.minimum_payment),
-    }));
-
-    // Sort by method
-    if (method === 'snowball') {
-      debts.sort((a, b) => a.balance - b.balance); // smallest first
-    } else {
-      debts.sort((a, b) => b.rate - a.rate); // highest rate first
-    }
-
-    const order = debts.map(d => ({ name: d.name, balance: d.balance, rate: d.rate * 12 * 100 }));
-
-    let totalInterest = 0;
-    let totalPaid = 0;
-    let month = 0;
-    const maxMonths = 360; // 30 year cap
-
-    // Simulate payoff
-    const schedule: any[] = [];
-    const activeDebts = debts.map(d => ({ ...d }));
-
-    while (activeDebts.some(d => d.balance > 0) && month < maxMonths) {
-      month++;
-      const monthPayments: any[] = [];
-      let availableExtra = extraPayment;
-
-      // Apply interest first
-      activeDebts.forEach(d => {
-        if (d.balance > 0) {
-          const interest = d.balance * d.rate;
-          d.balance += interest;
-          totalInterest += interest;
-        }
-      });
-
-      // Make minimum payments
-      activeDebts.forEach(d => {
-        if (d.balance > 0) {
-          const payment = Math.min(d.minPayment, d.balance);
-          d.balance -= payment;
-          totalPaid += payment;
-          monthPayments.push({ debt_name: d.name, payment, remaining: Math.max(0, d.balance) });
-        }
-      });
-
-      // Apply extra to first debt (target debt based on method)
-      for (const d of activeDebts) {
-        if (d.balance > 0 && availableExtra > 0) {
-          const extra = Math.min(availableExtra, d.balance);
-          d.balance -= extra;
-          totalPaid += extra;
-          availableExtra -= extra;
-          // Update the payment record
-          const record = monthPayments.find(p => p.debt_name === d.name);
-          if (record) {
-            record.payment += extra;
-            record.remaining = Math.max(0, d.balance);
-          }
-          if (d.balance <= 0) continue; // Move freed payment to next debt
-          break;
-        }
-      }
-
-      // When a debt is paid off, its min payment becomes extra for the next
-      activeDebts.forEach(d => {
-        if (d.balance <= 0.01) {
-          d.balance = 0;
-        }
-      });
-
-      if (month <= 24 || month % 6 === 0) { // Limit schedule detail
-        schedule.push({ month, payments: monthPayments });
-      }
-    }
-
-    const plan: DebtPayoffPlan = {
-      method: method as 'snowball' | 'avalanche',
-      total_months: month,
-      total_interest: Math.round(totalInterest * 100) / 100,
-      total_paid: Math.round(totalPaid * 100) / 100,
-      order,
-      monthly_schedule: schedule,
-    };
+    const plan = calculatePayoff(
+      debtsResult.rows.map((d: any) => ({
+        name: d.name,
+        balance: parseFloat(d.current_balance),
+        annualRate: parseFloat(d.interest_rate),
+        minPayment: parseFloat(d.minimum_payment),
+      })),
+      method,
+      extraPayment,
+    );
 
     res.json(plan);
   } catch (err: any) {

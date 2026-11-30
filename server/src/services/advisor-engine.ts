@@ -1,12 +1,15 @@
 import pool from '../db/connection';
 import { GoogleGenAI } from '@google/genai';
+import { getToday, monthYearOf } from '../utils/dates';
 
-async function getFinancialContext(userId?: number): Promise<string> {
+const DEFAULT_MODEL = 'gemini-3.6-flash';
+
+async function getFinancialContext(userId: number | undefined, today: string): Promise<string> {
   const [finances, debts, savings, budget] = await Promise.all([
-    analyzeUserFinances(userId),
+    analyzeUserFinances(userId, today),
     analyzeUserDebts(userId),
     analyzeUserSavings(userId),
-    analyzeUserBudget(userId)
+    analyzeUserBudget(userId, today)
   ]);
 
   return `
@@ -46,7 +49,11 @@ async function getRecentChatHistory(userId?: number, limit = 8): Promise<{ role:
   }
 }
 
-export async function generateAdvisorResponse(userMessage: string, userId?: number): Promise<string> {
+export async function generateAdvisorResponse(
+  userMessage: string,
+  userId?: number,
+  today: string = getToday(),
+): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY;
 
   if (!apiKey || apiKey === 'your_gemini_api_key_here') {
@@ -55,10 +62,10 @@ export async function generateAdvisorResponse(userMessage: string, userId?: numb
 
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const context = await getFinancialContext(userId);
+    const context = await getFinancialContext(userId, today);
     const recentHistory = await getRecentChatHistory(userId, 8);
 
-    const systemPrompt = `You are FinanceWise Advisor, a helpful, encouraging, and expert financial AI assistant. 
+    const systemPrompt = `You are OneHarbor Advisor, a helpful, encouraging, and expert financial AI assistant. 
 Your goal is to provide personalized financial advice, explain financial concepts clearly, and help the user manage their money effectively.
 Always use the Philippine Peso (₱) as the default currency context. Keep your responses concise, engaging, and well-formatted using markdown.
 
@@ -87,7 +94,7 @@ When answering the user's question, reference their actual data if it's relevant
     // Add current user message
     contents.push({ role: 'user', parts: [{ text: userMessage }] });
 
-    const modelName = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+    const modelName = process.env.GEMINI_MODEL || DEFAULT_MODEL;
     const response = await ai.models.generateContent({
       model: modelName,
       contents,
@@ -100,11 +107,9 @@ When answering the user's question, reference their actual data if it's relevant
   }
 }
 
-async function analyzeUserFinances(userId?: number): Promise<string> {
+async function analyzeUserFinances(userId: number | undefined, today: string): Promise<string> {
   try {
-    const now = new Date();
-    const month = now.getMonth() + 1;
-    const year = now.getFullYear();
+    const { month, year } = monthYearOf(today);
 
     const uClause = userId ? 'AND user_id = $3' : '';
     const params = userId ? [month, year, userId] : [month, year];
@@ -171,11 +176,9 @@ async function analyzeUserSavings(userId?: number): Promise<string> {
   }
 }
 
-async function analyzeUserBudget(userId?: number): Promise<string> {
+async function analyzeUserBudget(userId: number | undefined, today: string): Promise<string> {
   try {
-    const now = new Date();
-    const month = now.getMonth() + 1;
-    const year = now.getFullYear();
+    const { month, year } = monthYearOf(today);
 
     const uClauseBudget = userId ? 'AND b.user_id = $3' : '';
     const uClauseTrans = userId ? 'AND user_id = $3' : '';

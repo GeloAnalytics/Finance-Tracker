@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
 import { generateAdvisorResponse } from '../services/advisor-engine';
+import { getToday } from '../utils/dates';
 
 // POST /api/advisor/chat
 export async function chat(req: Request, res: Response) {
@@ -18,7 +19,7 @@ export async function chat(req: Request, res: Response) {
     );
 
     // Generate response
-    const response = await generateAdvisorResponse(message.trim(), userId || undefined);
+    const response = await generateAdvisorResponse(message.trim(), userId, getToday(req));
 
     // Save advisor response
     await pool.query(
@@ -36,16 +37,16 @@ export async function chat(req: Request, res: Response) {
 // GET /api/advisor/history?limit=
 export async function getHistory(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
     const parsedLimit = parseInt(req.query.limit as string, 10);
     const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 100) : 50;
 
-    const query = userId
-      ? 'SELECT * FROM chat_messages WHERE user_id = $1 ORDER BY created_at ASC LIMIT $2'
-      : 'SELECT * FROM chat_messages ORDER BY created_at ASC LIMIT $1';
-    const params = userId ? [userId, limit] : [limit];
-
-    const result = await pool.query(query, params);
+    // The newest messages, returned oldest-first for display.
+    const result = await pool.query(
+      `SELECT * FROM (
+         SELECT * FROM chat_messages WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2
+       ) recent ORDER BY created_at ASC, id ASC`,
+      [req.user!.id, limit]
+    );
     res.json(result.rows);
   } catch (err: any) {
     console.error('Error fetching chat history:', err.message);

@@ -1,4 +1,4 @@
-// FinanceWise — Demo Mode in-browser data store
+// OneHarbor — Demo Mode in-browser data store
 //
 // Backed by sessionStorage so edits survive a reload within the same tab,
 // but a fresh tab / new visit always starts from pristine seed data.

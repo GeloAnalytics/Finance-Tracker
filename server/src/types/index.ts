@@ -1,5 +1,5 @@
 // ============================================
-// FinanceWise — Server Type Definitions
+// OneHarbor — Server Type Definitions
 // ============================================
 
 export interface User {
@@ -132,6 +132,8 @@ export interface DashboardSummary {
 
 export interface DebtPayoffPlan {
   method: 'snowball' | 'avalanche';
+  /** False when the payments never clear the debts within 30 years. */
+  payable: boolean;
   total_months: number;
   total_interest: number;
   total_paid: number;

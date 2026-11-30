@@ -31,9 +31,10 @@ export async function createSavingsGoal(req: Request, res: Response) {
     const userId = req.user!.id;
     const { name, target_amount, current_amount, deadline, icon } = req.body;
     const result = await pool.query(
-      `INSERT INTO savings_goals (user_id, name, target_amount, current_amount, deadline, icon)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [userId, name, target_amount, current_amount || 0, deadline ?? null, icon || '🎯']
+      `INSERT INTO savings_goals (user_id, name, target_amount, current_amount, deadline, icon, is_completed)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [userId, name, target_amount, current_amount || 0, deadline ?? null, icon || '🎯',
+        Number(current_amount || 0) >= Number(target_amount)]
     );
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
@@ -59,7 +60,15 @@ export async function updateSavingsGoal(req: Request, res: Response) {
     if (current_amount !== undefined) { setClauses.push(`current_amount = $${idx++}`); params.push(current_amount); }
     if (deadline !== undefined) { setClauses.push(`deadline = $${idx++}`); params.push(deadline ?? null); }
     if (icon !== undefined) { setClauses.push(`icon = $${idx++}`); params.push(icon); }
-    if (is_completed !== undefined) { setClauses.push(`is_completed = $${idx++}`); params.push(is_completed); }
+    if (is_completed !== undefined) {
+      setClauses.push(`is_completed = $${idx++}`);
+      params.push(is_completed);
+    } else if (current_amount !== undefined || target_amount !== undefined) {
+      // Column references in SET read the old row, so fall back to them only
+      // for whichever amount this request does not change.
+      setClauses.push(`is_completed = (COALESCE($${idx++}::numeric, current_amount) >= COALESCE($${idx++}::numeric, target_amount))`);
+      params.push(current_amount ?? null, target_amount ?? null);
+    }
 
     params.push(id);
     const whereClause = userId ? `AND user_id = $${idx + 1}` : '';

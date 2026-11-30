@@ -15,7 +15,7 @@ type VercelResponse = {
  * every Express route keeps its existing /api/... URL.
  */
 export default function handler(req: VercelRequest, res: VercelResponse) {
-  const rewrittenUrl = new URL(req.url || '/', 'https://financewise.local');
+  const rewrittenUrl = new URL(req.url || '/', 'https://oneharbor.local');
   const requestedPath = rewrittenUrl.searchParams.get('path') || '/';
   rewrittenUrl.searchParams.delete('path');
 

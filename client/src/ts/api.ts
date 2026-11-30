@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-// FinanceWise — API Client (fetch wrapper)
+// OneHarbor — API Client (fetch wrapper)
 
 import type {
   Category,
@@ -31,6 +31,7 @@ import { isDemoMode } from './demo/demo-state.js';
 import { mockApi } from './demo/mock-api.js';
 import { getApiBase } from './config.js';
 import { getAuthToken, setAuthToken } from './auth.js';
+import { todayString } from './utils/date.js';
 
 const BASE = getApiBase();
 
@@ -38,6 +39,8 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const token = getAuthToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    // The server runs in UTC; this is the date the user is actually on.
+    'X-Client-Date': todayString(),
     ...(options?.headers as Record<string, string> || {}),
   };
   if (token && !headers['Authorization']) {
@@ -62,16 +65,19 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return res.json();
 }
 
+// URLSearchParams would send an unset filter as the text "undefined".
+function query(params: Record<string, string | number | undefined> = {}): string {
+  const set = Object.entries(params).filter(([, value]) => value !== undefined && value !== '');
+  return set.length ? '?' + new URLSearchParams(set.map(([key, value]) => [key, String(value)])).toString() : '';
+}
+
 const liveApi = {
   // Dashboard
   getDashboard: () => request<DashboardData>('/dashboard/summary'),
   getCategories: (type?: string) => request<Category[]>(`/categories${type ? `?type=${type}` : ''}`),
 
   // Transactions
-  getTransactions: (params?: Record<string, string>) => {
-    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
-    return request<PaginatedTransactions>(`/transactions${qs}`);
-  },
+  getTransactions: (params?: Record<string, string>) => request<PaginatedTransactions>(`/transactions${query(params)}`),
   createTransaction: (data: CreateTransactionDTO) =>
     request<Transaction>('/transactions', { method: 'POST', body: JSON.stringify(data) }),
   updateTransaction: (id: number, data: UpdateTransactionDTO) =>
@@ -79,12 +85,7 @@ const liveApi = {
   deleteTransaction: (id: number) => request<{ message: string; id: number }>(`/transactions/${id}`, { method: 'DELETE' }),
 
   // Budgets
-  getBudgets: (month?: number, year?: number) => {
-    const params = new URLSearchParams();
-    if (month) params.set('month', String(month));
-    if (year) params.set('year', String(year));
-    return request<BudgetsResponse>(`/budgets?${params}`);
-  },
+  getBudgets: (month?: number, year?: number) => request<BudgetsResponse>(`/budgets${query({ month, year })}`),
   createBudget: (data: CreateBudgetDTO) => request<BudgetsResponse['data'][number]>('/budgets', { method: 'POST', body: JSON.stringify(data) }),
   deleteBudget: (id: number) => request<{ message: string; id: number }>(`/budgets/${id}`, { method: 'DELETE' }),
   suggestBudgets: (income: number) => request<BudgetSuggestion>(`/budgets/suggest?income=${income}`),
@@ -118,10 +119,7 @@ const liveApi = {
     request<{ ok: boolean; allocations: BudgetAllocation[] }>('/budgets/allocation', { method: 'PUT', body: JSON.stringify({ allocations }) }),
 
   // Bills & To-Buy
-  getBills: (params?: { item_type?: string; status?: string }) => {
-    const qs = params ? '?' + new URLSearchParams(params as Record<string, string>).toString() : '';
-    return request<BillsResponse>(`/bills${qs}`);
-  },
+  getBills: (params?: { item_type?: string; status?: string }) => request<BillsResponse>(`/bills${query(params)}`),
   createBill: (data: CreateBillDTO) => request<BillItem>('/bills', { method: 'POST', body: JSON.stringify(data) }),
   updateBill: (id: number, data: UpdateBillDTO) => request<BillItem>(`/bills/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteBill: (id: number) => request<{ message: string; id: number }>(`/bills/${id}`, { method: 'DELETE' }),

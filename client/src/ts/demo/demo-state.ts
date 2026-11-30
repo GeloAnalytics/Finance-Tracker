@@ -1,4 +1,4 @@
-// FinanceWise — Demo Mode flag
+// OneHarbor — Demo Mode flag
 //
 // Demo mode never talks to the real backend: no login, no cookies, no
 // database. Everything lives in sessionStorage so a closed tab always comes

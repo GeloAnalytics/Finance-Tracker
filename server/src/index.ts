@@ -18,7 +18,7 @@ async function start() {
   app.listen(PORT, () => {
     console.log(`
   ╔═══════════════════════════════════════════╗
-  ║   💰 FinanceWise API Server Running       ║
+  ║   💰 OneHarbor API Server Running       ║
   ║   📡 Port: ${PORT}                          ║
   ║   🌐 http://localhost:${PORT}                ║
   ╚═══════════════════════════════════════════╝

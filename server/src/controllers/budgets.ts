@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
+import { getToday, monthYearOf } from '../utils/dates';
 
 export const ALLOWED_BUDGET_GROUPS = ['needs', 'wants', 'tithes', 'savings', 'debt_payments'] as const;
 
@@ -13,6 +14,10 @@ export const DEFAULT_ALLOCATIONS: AllocationItem[] = [
   { group_key: 'wants', percentage: 30 },
   { group_key: 'savings', percentage: 20 },
 ];
+
+// Categories in these groups still count somewhere when the user has not
+// allocated a separate group for them.
+const GROUP_FALLBACK: Record<string, string> = { debt_payments: 'savings', tithes: 'wants' };
 
 export async function fetchUserAllocations(userId?: number): Promise<AllocationItem[]> {
   if (!userId) return DEFAULT_ALLOCATIONS;
@@ -66,7 +71,7 @@ export async function updateAllocation(req: Request, res: Response) {
     let totalPercentage = 0;
 
     for (const item of allocations) {
-      if (!item.group_key || !ALLOWED_BUDGET_GROUPS.includes(item.group_key)) {
+      if (!item?.group_key || !ALLOWED_BUDGET_GROUPS.includes(item.group_key)) {
         return res.status(400).json({ error: `Invalid budget group: ${item.group_key}` });
       }
       if (seenGroups.has(item.group_key)) {
@@ -117,9 +122,9 @@ export async function updateAllocation(req: Request, res: Response) {
 export async function getBudgets(req: Request, res: Response) {
   try {
     const userId = req.user?.id;
-    const now = new Date();
-    const month = parseInt(req.query.month as string) || (now.getMonth() + 1);
-    const year = parseInt(req.query.year as string) || now.getFullYear();
+    const current = monthYearOf(getToday(req));
+    const month = parseInt(req.query.month as string) || current.month;
+    const year = parseInt(req.query.year as string) || current.year;
 
     const userWhereBudget = userId ? 'b.user_id = $3' : '1=1';
     const userWhereSpent = userId ? 'user_id = $3' : '1=1';
@@ -163,7 +168,8 @@ export async function getBudgets(req: Request, res: Response) {
     });
 
     result.rows.forEach((b: any) => {
-      const gKey = b.budget_group as string;
+      let gKey = b.budget_group as string;
+      if (gKey && !groupsSummary[gKey]) gKey = GROUP_FALLBACK[gKey];
       if (gKey && groupsSummary[gKey]) {
         groupsSummary[gKey].budget += parseFloat(b.amount);
         groupsSummary[gKey].spent += parseFloat(b.spent);
