@@ -21,26 +21,43 @@ const stat = (iconName: IconName, label: string, value: string, note: string) =>
   </div>
 `;
 
+function renderHealthFactors(summary: DashboardData): string {
+  return `
+    <details class="card health-details">
+      <summary>How your health score is worked out <span class="muted">Last 90 days</span></summary>
+      ${summary.health_factors.map((f) => `
+        <div class="meter">
+          <div class="meter-head"><span>${escapeHtml(f.label)}</span><span class="amount">${f.points} / ${f.max}</span></div>
+          <div class="progress"><span style="width: ${(f.points / f.max) * 100}%;"></span></div>
+          <div class="muted">${escapeHtml(f.detail)}</div>
+        </div>
+      `).join('')}
+    </details>
+  `;
+}
+
 function renderSummary(summary: DashboardData): string {
-  // With nothing recorded there is nothing to score.
-  const hasData = summary.total_income > 0 || summary.total_expenses > 0;
-  const score = hasData ? Math.round(summary.health_score) : 0;
+  // Without recent income there is nothing to score.
+  const scored = summary.health_score !== null;
+  const score = summary.health_score ?? 0;
   return `
     <section class="balance-card" aria-label="Balance">
       <div>
-        <div class="label">Total balance</div>
+        <div class="label">Available balance</div>
         <div class="balance-figure">${peso(summary.total_balance)}</div>
+        ${summary.total_saved > 0 ? `<div class="label">plus ${peso(summary.total_saved)} set aside in savings and investments</div>` : ''}
         <div class="balance-flows">
           <div class="in"><span class="label">Income this month</span><strong>${peso(summary.monthly_income)}</strong></div>
           <div><span class="label">Spent this month</span><strong>${peso(summary.monthly_expenses)}</strong></div>
-          <div><span class="label">All-time income</span><strong>${peso(summary.total_income)}</strong></div>
+          <div><span class="label">Set aside this month</span><strong>${peso(summary.monthly_saved)}</strong></div>
         </div>
       </div>
       <div class="health">
-        <div class="health-ring" style="--score: ${score};"><span>${hasData ? score : '—'}</span></div>
-        <div class="label">Financial health<br>${hasData ? 'out of 100' : 'add transactions'}</div>
+        <div class="health-ring" style="--score: ${score};"><span>${scored ? score : '—'}</span></div>
+        <div class="label">Financial health<br>${scored ? 'out of 100' : 'add recent income'}</div>
       </div>
     </section>
+    ${scored ? renderHealthFactors(summary) : ''}
     <section class="stat-row">
       ${stat('wallet', 'Available to budget', peso(summary.budget_income), 'Received in the last 30 days')}
       ${stat('bills', 'Bills to pay', peso(summary.pending_bills_total), `${summary.pending_bills_count} pending`)}
@@ -86,7 +103,7 @@ function renderRecent(transactions: Transaction[] | undefined): string {
 
 function renderCategories(summary: DashboardData): string {
   const categories = summary.spending_by_category ?? [];
-  if (!categories.length) return '<div class="empty-state">No expenses this month.</div>';
+  if (!categories.length) return '<div class="empty-state">No spending this month.</div>';
   const largest = Math.max(...categories.map((c) => c.amount));
   return categories.slice(0, 6).map((c) => `
     <div class="meter">
@@ -117,7 +134,8 @@ function renderTrendChart(summary: DashboardData) {
       labels: data.map((t) => formatMonthName(t.month)),
       datasets: [
         { label: 'Income', data: data.map((t) => t.income), backgroundColor: token('--color-chart-income'), borderRadius: 6, maxBarThickness: 24 },
-        { label: 'Expenses', data: data.map((t) => t.expenses), backgroundColor: token('--color-navy'), borderRadius: 6, maxBarThickness: 24 },
+        { label: 'Spending', data: data.map((t) => t.expenses), backgroundColor: token('--color-navy'), borderRadius: 6, maxBarThickness: 24 },
+        { label: 'Set aside', data: data.map((t) => t.saved), backgroundColor: token('--color-royal'), borderRadius: 6, maxBarThickness: 24 },
       ],
     },
     options: {
@@ -162,7 +180,7 @@ export const renderDashboard = async () => {
     <div id="dashboard-summary" class="stack"><div class="card empty-state">Loading your summary…</div></div>
     <div class="split">
       <section class="card">
-        <div class="card-head"><h3>Income and expenses</h3><span class="muted">6 months</span></div>
+        <div class="card-head"><h3>Money in and out</h3><span class="muted">6 months</span></div>
         <div class="chart-box"><canvas id="chart-income-vs-expenses"></canvas></div>
       </section>
       <section class="card">

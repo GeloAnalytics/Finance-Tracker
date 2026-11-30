@@ -2,11 +2,12 @@ import { Request, Response } from 'express';
 import pool from '../db/connection';
 import { generateAdvisorResponse } from '../services/advisor-engine';
 import { getToday } from '../utils/dates';
+import { userIdOf } from '../utils/user';
 
 // POST /api/advisor/chat
 export async function chat(req: Request, res: Response) {
   try {
-    const userId = req.user!.id;
+    const userId = userIdOf(req);
     const { message } = req.body;
     if (!message || !message.trim()) {
       return res.status(400).json({ error: 'Message is required' });
@@ -45,7 +46,7 @@ export async function getHistory(req: Request, res: Response) {
       `SELECT * FROM (
          SELECT * FROM chat_messages WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2
        ) recent ORDER BY created_at ASC, id ASC`,
-      [req.user!.id, limit]
+      [userIdOf(req), limit]
     );
     res.json(result.rows);
   } catch (err: any) {
@@ -57,13 +58,7 @@ export async function getHistory(req: Request, res: Response) {
 // DELETE /api/advisor/history
 export async function clearHistory(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
-    const query = userId
-      ? 'DELETE FROM chat_messages WHERE user_id = $1'
-      : 'DELETE FROM chat_messages';
-    const params = userId ? [userId] : [];
-
-    await pool.query(query, params);
+    await pool.query('DELETE FROM chat_messages WHERE user_id = $1', [userIdOf(req)]);
     res.json({ message: 'Chat history cleared' });
   } catch (err: any) {
     console.error('Error clearing chat history:', err.message);

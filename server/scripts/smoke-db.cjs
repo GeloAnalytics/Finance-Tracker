@@ -20,6 +20,7 @@ const request = require('supertest');
 const { app } = require('../dist/app');
 const pool = require('../dist/db/connection').default;
 const { initializeDatabase } = require('../dist/db/init');
+const { getFinancialContext } = require('../dist/services/advisor-engine');
 
 const today = new Date().toISOString().slice(0, 10);
 
@@ -102,6 +103,53 @@ async function main() {
   assert.equal(summary.monthly_income, 50000);
   assert.equal(summary.budget_income, 50000);
   assert.ok(summary.upcoming_bills.every(b => b.due_date === null || /^\d{4}-\d{2}-\d{2}$/.test(b.due_date)));
+
+  // Money filed under savings is set aside, not spent
+  await call('post', '/transactions', { type: 'expense', amount: 10000, category_id: category('Savings').id }, 201);
+  const after = await call('get', '/dashboard/summary');
+  assert.equal(after.monthly_expenses, 1700);
+  assert.equal(after.monthly_saved, 10000);
+  assert.equal(after.total_saved, 10000);
+  assert.equal(after.total_balance, 50000 - 1700 - 10000);
+  assert.ok(!after.spending_by_category.some(c => c.name === 'Savings'));
+  assert.equal(after.monthly_trend.at(-1).saved, 10000);
+  assert.equal(after.monthly_trend.at(-1).expenses, 1700);
+  assert.equal(after.health_score, 100, JSON.stringify(after.health_factors));
+
+  // Overdue bills and debt payments lower the score
+  const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+  await call('post', '/bills', { item_type: 'bill', name: 'Late', amount: 100, due_date: yesterday }, 201);
+  await call('post', '/debts', { name: 'Loan', total_amount: 90000, current_balance: 90000, minimum_payment: 10000 }, 201);
+  const worse = await call('get', '/dashboard/summary');
+  assert.deepEqual(worse.health_factors.map(f => f.points), [40, 15, 5, 15], JSON.stringify(worse.health_factors));
+
+  const context = await getFinancialContext(registration.body.user.id, today);
+  assert.doesNotMatch(context, /Could not fetch/);
+  assert.match(context, /set aside in savings and investments: ₱10,000/);
+
+  // Another account sees none of it and cannot change it
+  const otherName = `${name}_b`;
+  const other = await request(app)
+    .post('/api/auth/register')
+    .send({ username: otherName, email: `${otherName}@example.com`, password: 'SmokeTest123!' });
+  assert.equal(other.status, 201, JSON.stringify(other.body));
+  const asOther = (method, path, body) => request(app)[method](`/api${path}`)
+    .set({ Authorization: `Bearer ${other.body.token}`, 'X-Client-Date': today })
+    .send(body);
+  assert.equal((await asOther('get', '/transactions')).body.total, 0);
+  for (const path of ['/savings', '/debts', '/bills']) {
+    assert.equal((await asOther('get', path)).body.data.length, 0, path);
+  }
+  const empty = (await asOther('get', '/dashboard/summary')).body;
+  assert.equal(empty.total_balance, 0);
+  assert.equal(empty.health_score, null);
+  assert.equal((await asOther('delete', `/transactions/${tx.id}`)).status, 404);
+  assert.equal((await asOther('put', `/transactions/${tx.id}`, { amount: 1 })).status, 404);
+  assert.equal((await asOther('delete', `/savings/${goal.id}`)).status, 404);
+  assert.equal((await asOther('post', `/savings/${goal.id}/contribute`, { amount: 5 })).status, 404);
+  assert.equal((await asOther('delete', `/debts/${debt.id}`)).status, 404);
+  assert.equal((await asOther('delete', `/bills/${bill.id}`)).status, 404);
+  await pool.query('DELETE FROM users WHERE id = $1', [other.body.user.id]);
 
   // Chat history returns the newest messages
   for (let i = 0; i < 60; i++) {

@@ -1,16 +1,13 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
+import { userIdOf } from '../utils/user';
 
 // GET /api/savings
 export async function getSavingsGoals(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
-    const query = userId
-      ? 'SELECT * FROM savings_goals WHERE user_id = $1 ORDER BY is_completed ASC, created_at DESC'
-      : 'SELECT * FROM savings_goals ORDER BY is_completed ASC, created_at DESC';
-    const params = userId ? [userId] : [];
-
-    const result = await pool.query(query, params);
+    const userId = userIdOf(req);
+    const result = await pool.query(
+      'SELECT * FROM savings_goals WHERE user_id = $1 ORDER BY is_completed ASC, created_at DESC', [userId]);
     const totalSaved = result.rows.reduce((sum: number, g: any) => sum + parseFloat(g.current_amount), 0);
     const totalTarget = result.rows.reduce((sum: number, g: any) => sum + parseFloat(g.target_amount), 0);
     res.json({
@@ -28,7 +25,7 @@ export async function getSavingsGoals(req: Request, res: Response) {
 // POST /api/savings
 export async function createSavingsGoal(req: Request, res: Response) {
   try {
-    const userId = req.user!.id;
+    const userId = userIdOf(req);
     const { name, target_amount, current_amount, deadline, icon } = req.body;
     const result = await pool.query(
       `INSERT INTO savings_goals (user_id, name, target_amount, current_amount, deadline, icon, is_completed)
@@ -46,7 +43,7 @@ export async function createSavingsGoal(req: Request, res: Response) {
 // PUT /api/savings/:id
 export async function updateSavingsGoal(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { id } = req.params;
     const { name, target_amount, current_amount, deadline, icon, is_completed } = req.body;
 
@@ -71,8 +68,8 @@ export async function updateSavingsGoal(req: Request, res: Response) {
     }
 
     params.push(id);
-    const whereClause = userId ? `AND user_id = $${idx + 1}` : '';
-    if (userId) params.push(userId);
+    const whereClause = `AND user_id = $${idx + 1}`;
+    params.push(userId);
 
     const result = await pool.query(
       `UPDATE savings_goals SET ${setClauses.join(', ')} WHERE id = $${idx} ${whereClause} RETURNING *`,
@@ -89,14 +86,10 @@ export async function updateSavingsGoal(req: Request, res: Response) {
 // DELETE /api/savings/:id
 export async function deleteSavingsGoal(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { id } = req.params;
-    const query = userId
-      ? 'DELETE FROM savings_goals WHERE id = $1 AND user_id = $2 RETURNING id'
-      : 'DELETE FROM savings_goals WHERE id = $1 RETURNING id';
-    const params = userId ? [id, userId] : [id];
-
-    const result = await pool.query(query, params);
+    const result = await pool.query(
+      'DELETE FROM savings_goals WHERE id = $1 AND user_id = $2 RETURNING id', [id, userId]);
     if (result.rows.length === 0) return res.status(404).json({ error: 'Savings goal not found' });
     res.json({ message: 'Savings goal deleted', id: parseInt(id) });
   } catch (err: any) {
@@ -108,17 +101,14 @@ export async function deleteSavingsGoal(req: Request, res: Response) {
 // POST /api/savings/:id/contribute
 export async function contributeSavings(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { id } = req.params;
     const { amount } = req.body;
-    const userClause = userId ? 'AND user_id = $3' : '';
-    const params = userId ? [amount, id, userId] : [amount, id];
-
     const result = await pool.query(
       `UPDATE savings_goals SET current_amount = current_amount + $1,
         is_completed = CASE WHEN current_amount + $1 >= target_amount THEN true ELSE false END,
-        updated_at = NOW() WHERE id = $2 ${userClause} RETURNING *`,
-      params
+        updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING *`,
+      [amount, id, userId]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Savings goal not found' });
     res.json(result.rows[0]);

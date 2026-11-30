@@ -1,11 +1,12 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
 import { getToday } from '../utils/dates';
+import { userIdOf } from '../utils/user';
 
 // GET /api/bills?item_type=bill|to_buy&status=pending|completed
 export async function getBills(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { item_type, status } = req.query;
 
     let query = `
@@ -63,7 +64,7 @@ export async function getBills(req: Request, res: Response) {
 // POST /api/bills
 export async function createBill(req: Request, res: Response) {
   try {
-    const userId = req.user!.id;
+    const userId = userIdOf(req);
     const { item_type, name, amount, due_date, category_id, notes } = req.body;
 
     if (!item_type || (item_type !== 'bill' && item_type !== 'to_buy')) {
@@ -128,7 +129,7 @@ async function reopenAndRemovePayment(userId: number, id: string, updateSql: str
 // PUT /api/bills/:id
 export async function updateBill(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { id } = req.params;
     const { item_type, name, amount, due_date, category_id, status, notes, remove_payment } = req.body;
 
@@ -147,12 +148,12 @@ export async function updateBill(req: Request, res: Response) {
     if (notes !== undefined) { setClauses.push(`notes = $${idx++}`); params.push(notes ?? null); }
 
     params.push(id);
-    const whereClause = userId ? `AND user_id = $${idx + 1}` : '';
-    if (userId) params.push(userId);
+    const whereClause = `AND user_id = $${idx + 1}`;
+    params.push(userId);
 
     const updateSql = `UPDATE bills_and_items SET ${setClauses.join(', ')} WHERE id = $${idx} ${whereClause} RETURNING *`;
     const result = status === 'pending' && remove_payment === true
-      ? await reopenAndRemovePayment(userId!, id, updateSql, params)
+      ? await reopenAndRemovePayment(userId, id, updateSql, params)
       : await pool.query(updateSql, params);
 
     if (result.rows.length === 0) {
@@ -176,14 +177,10 @@ export async function updateBill(req: Request, res: Response) {
 // DELETE /api/bills/:id
 export async function deleteBill(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { id } = req.params;
-    const query = userId
-      ? 'DELETE FROM bills_and_items WHERE id = $1 AND user_id = $2 RETURNING id'
-      : 'DELETE FROM bills_and_items WHERE id = $1 RETURNING id';
-    const params = userId ? [id, userId] : [id];
-
-    const result = await pool.query(query, params);
+    const result = await pool.query(
+      'DELETE FROM bills_and_items WHERE id = $1 AND user_id = $2 RETURNING id', [id, userId]);
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Item not found' });
     }
@@ -197,12 +194,12 @@ export async function deleteBill(req: Request, res: Response) {
 
 // POST /api/bills/:id/pay-or-buy (Mark completed & optional expense transaction creation)
 export async function payOrBuyItem(req: Request, res: Response) {
-  const userId = req.user!.id;
   const { id } = req.params;
   const { create_transaction } = req.body;
 
   let client;
   try {
+    const userId = userIdOf(req);
     client = await pool.connect();
     // Marking the item and recording the expense must succeed or fail together.
     await client.query('BEGIN');

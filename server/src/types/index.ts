@@ -116,15 +116,25 @@ export interface ChatMessage {
   created_at: string;
 }
 
+export interface HealthFactor {
+  label: string;
+  points: number;
+  max: number;
+  detail: string;
+}
+
 export interface DashboardSummary {
   total_balance: number;
   total_income: number;
   total_expenses: number;
+  total_saved: number;
   monthly_income: number;
   monthly_expenses: number;
-  health_score: number;
+  monthly_saved: number;
+  health_score: number | null;
+  health_factors: HealthFactor[];
   spending_by_category: { name: string; icon: string; amount: number; color: string }[];
-  monthly_trend: { month: string; income: number; expenses: number }[];
+  monthly_trend: { month: string; income: number; expenses: number; saved: number }[];
   recent_transactions: Transaction[];
   active_debts_total: number;
   savings_progress: number;

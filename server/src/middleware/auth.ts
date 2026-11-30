@@ -45,6 +45,10 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
       role: payload.role === 'admin' ? 'admin' : 'user',
     };
 
+    if (!Number.isInteger(req.user.id) || req.user.id <= 0) {
+      return res.status(401).json({ error: 'Invalid or expired session' });
+    }
+
     // Tokens are short-lived credentials, not the source of truth for account
     // status. Re-check the account so disabling a user or changing their role
     // takes effect immediately. Unit tests intentionally run without a DB.

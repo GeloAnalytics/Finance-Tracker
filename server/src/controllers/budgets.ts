@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
 import { getToday, monthYearOf } from '../utils/dates';
+import { userIdOf } from '../utils/user';
 
 export const ALLOWED_BUDGET_GROUPS = ['needs', 'wants', 'tithes', 'savings', 'debt_payments'] as const;
 
@@ -19,8 +20,7 @@ export const DEFAULT_ALLOCATIONS: AllocationItem[] = [
 // allocated a separate group for them.
 const GROUP_FALLBACK: Record<string, string> = { debt_payments: 'savings', tithes: 'wants' };
 
-export async function fetchUserAllocations(userId?: number): Promise<AllocationItem[]> {
-  if (!userId) return DEFAULT_ALLOCATIONS;
+export async function fetchUserAllocations(userId: number): Promise<AllocationItem[]> {
   try {
     const res = await pool.query(
       'SELECT group_key, percentage FROM user_budget_allocations WHERE user_id = $1 ORDER BY id ASC',
@@ -41,7 +41,7 @@ export async function fetchUserAllocations(userId?: number): Promise<AllocationI
 // GET /api/budgets/allocation
 export async function getAllocation(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const allocations = await fetchUserAllocations(userId);
     res.json({ allocations });
   } catch (err: any) {
@@ -53,10 +53,7 @@ export async function getAllocation(req: Request, res: Response) {
 // PUT /api/budgets/allocation
 export async function updateAllocation(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
-    if (!userId) {
-      return res.status(401).json({ error: 'Not authenticated' });
-    }
+    const userId = userIdOf(req);
 
     const { allocations } = req.body;
     if (!Array.isArray(allocations)) {
@@ -121,14 +118,10 @@ export async function updateAllocation(req: Request, res: Response) {
 // GET /api/budgets?month=&year=
 export async function getBudgets(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const current = monthYearOf(getToday(req));
     const month = parseInt(req.query.month as string) || current.month;
     const year = parseInt(req.query.year as string) || current.year;
-
-    const userWhereBudget = userId ? 'b.user_id = $3' : '1=1';
-    const userWhereSpent = userId ? 'user_id = $3' : '1=1';
-    const params = userId ? [month, year, userId] : [month, year];
 
     // Get user custom or default allocations
     const allocations = await fetchUserAllocations(userId);
@@ -145,14 +138,14 @@ export async function getBudgets(req: Request, res: Response) {
         SELECT category_id, SUM(amount) as total
         FROM transactions
         WHERE type = 'expense'
-          AND ${userWhereSpent}
+          AND user_id = $3
           AND EXTRACT(MONTH FROM date) = $1
           AND EXTRACT(YEAR FROM date) = $2
         GROUP BY category_id
       ) spent ON b.category_id = spent.category_id
-      WHERE ${userWhereBudget} AND b.month = $1 AND b.year = $2
+      WHERE b.user_id = $3 AND b.month = $1 AND b.year = $2
       ORDER BY c.budget_group, c.name
-    `, params);
+    `, [month, year, userId]);
 
     const totalBudget = result.rows.reduce((sum: number, b: any) => sum + parseFloat(b.amount), 0);
 
@@ -193,7 +186,7 @@ export async function getBudgets(req: Request, res: Response) {
 // POST /api/budgets
 export async function createBudget(req: Request, res: Response) {
   try {
-    const userId = req.user!.id;
+    const userId = userIdOf(req);
     const { category_id, amount, month, year } = req.body;
 
     const result = await pool.query(`
@@ -220,14 +213,10 @@ export async function createBudget(req: Request, res: Response) {
 // DELETE /api/budgets/:id
 export async function deleteBudget(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { id } = req.params;
-    const query = userId
-      ? 'DELETE FROM budgets WHERE id = $1 AND user_id = $2 RETURNING id'
-      : 'DELETE FROM budgets WHERE id = $1 RETURNING id';
-    const params = userId ? [id, userId] : [id];
-
-    const result = await pool.query(query, params);
+    const result = await pool.query(
+      'DELETE FROM budgets WHERE id = $1 AND user_id = $2 RETURNING id', [id, userId]);
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Budget not found' });
     }
@@ -241,7 +230,7 @@ export async function deleteBudget(req: Request, res: Response) {
 // GET /api/budgets/suggest?income=
 export async function suggestBudgets(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const income = parseFloat(req.query.income as string) || 0;
     const allocations = await fetchUserAllocations(userId);
 

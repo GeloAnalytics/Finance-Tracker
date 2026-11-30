@@ -9,6 +9,7 @@ import { getDemoData, saveDemoData } from './mock-store.js';
 import { findBestResponse } from './financial-literacy.js';
 import { parseDate, todayString, addDays } from '../utils/date.js';
 import { calculatePayoff } from '../utils/payoff.js';
+import { calculateHealth, HEALTH_WINDOW_DAYS } from '../utils/health.js';
 import type { DemoTransaction, DemoBudget, DemoDebt, DemoSavingsGoal } from './mock-data.js';
 import type {
   Category,
@@ -105,29 +106,45 @@ async function getDashboard(): Promise<DashboardData> {
   const month = now.getMonth() + 1;
   const year = now.getFullYear();
 
-  let totalIncome = 0, totalExpenses = 0;
-  let monthlyIncome = 0, monthlyExpenses = 0, budgetIncome = 0;
+  let totalIncome = 0, totalExpenses = 0, totalSaved = 0;
+  let monthlyIncome = 0, monthlyExpenses = 0, monthlySaved = 0, budgetIncome = 0;
+  let windowIncome = 0, windowSpending = 0;
+  let windowStart: string | null = null;
   const byCategory = new Map<number, number>();
-  const trendMap: Record<string, { income: number; expenses: number }> = {};
+  const trendMap: Record<string, { income: number; expenses: number; saved: number }> = {};
+  const today = todayString(now);
 
   for (const t of data.transactions) {
-    if (t.type === 'income') totalIncome += t.amount; else totalExpenses += t.amount;
+    // Money filed under a savings category is set aside, not spent.
+    const isSaved = t.type === 'expense' && categoryById(t.category_id)?.budget_group === 'savings';
+    const kind = isSaved ? 'saved' : t.type === 'income' ? 'income' : 'expenses';
+    if (kind === 'income') totalIncome += t.amount;
+    else if (kind === 'saved') totalSaved += t.amount;
+    else totalExpenses += t.amount;
 
     const { month: tMonth, year: tYear } = monthYearOf(t.date);
-    const today = todayString(now);
     if (t.type === 'income' && t.date >= addDays(today, -30) && t.date <= today) budgetIncome += t.amount;
+    if (t.date > addDays(today, -HEALTH_WINDOW_DAYS) && t.date <= today) {
+      if (!windowStart || t.date < windowStart) windowStart = t.date;
+      if (kind === 'income') windowIncome += t.amount;
+      if (kind === 'expenses') windowSpending += t.amount;
+    }
     if (tMonth === month && tYear === year) {
-      if (t.type === 'income') monthlyIncome += t.amount; else monthlyExpenses += t.amount;
-      if (t.type === 'expense' && t.category_id !== null) {
-        byCategory.set(t.category_id, (byCategory.get(t.category_id) || 0) + t.amount);
+      if (kind === 'income') monthlyIncome += t.amount;
+      else if (kind === 'saved') monthlySaved += t.amount;
+      else {
+        monthlyExpenses += t.amount;
+        if (t.category_id !== null) {
+          byCategory.set(t.category_id, (byCategory.get(t.category_id) || 0) + t.amount);
+        }
       }
     }
 
     const trendStart = new Date(now.getFullYear(), now.getMonth() - 5, 1);
     if (parseDate(t.date) >= trendStart) {
       const key = `${tYear}-${String(tMonth).padStart(2, '0')}`;
-      if (!trendMap[key]) trendMap[key] = { income: 0, expenses: 0 };
-      if (t.type === 'income') trendMap[key].income += t.amount; else trendMap[key].expenses += t.amount;
+      if (!trendMap[key]) trendMap[key] = { income: 0, expenses: 0, saved: 0 };
+      trendMap[key][kind] += t.amount;
     }
   }
 
@@ -150,38 +167,48 @@ async function getDashboard(): Promise<DashboardData> {
     .map(toTransaction);
 
   const activeDebtsTotal = data.debts.filter((d) => d.is_active).reduce((sum, d) => sum + d.current_balance, 0);
-  const totalSaved = data.savingsGoals.reduce((sum, g) => sum + g.current_amount, 0);
+  const goalsSaved = data.savingsGoals.reduce((sum, g) => sum + g.current_amount, 0);
   const totalTarget = data.savingsGoals.reduce((sum, g) => sum + g.target_amount, 0);
   const pendingBills = ((data as any).bills ?? []).filter((item: BillItem) => item.item_type === 'bill' && item.status === 'pending');
   const upcomingBills = [...pendingBills]
     .sort((a: BillItem, b: BillItem) => (a.due_date ?? '9999-12-31').localeCompare(b.due_date ?? '9999-12-31'))
     .slice(0, 5);
 
-  const savingsRate = budgetIncome > 0 ? (budgetIncome - monthlyExpenses) / budgetIncome : 0;
-  const debtRatio = budgetIncome > 0 ? activeDebtsTotal / (budgetIncome * 12) : 0;
-  let healthScore = 50;
-  healthScore += savingsRate > 0.2 ? 20 : savingsRate > 0.1 ? 10 : savingsRate > 0 ? 5 : -10;
-  healthScore += debtRatio < 0.3 ? 15 : debtRatio < 0.5 ? 5 : -10;
-  healthScore += spendingByCategory.length > 0 ? 5 : 0;
-  healthScore += budgetIncome > 0 ? 10 : 0;
-  healthScore = Math.max(0, Math.min(100, healthScore));
+  const debtPayments = data.debts
+    .filter((d) => d.is_active && d.current_balance > 0)
+    .reduce((sum, d) => sum + (d.minimum_payment > 0
+      ? Math.min(d.minimum_payment, d.current_balance)
+      : d.current_balance * 0.05), 0);
+  const health = calculateHealth({
+    income: windowIncome,
+    spending: windowSpending,
+    spanDays: windowStart
+      ? Math.round((parseDate(today).getTime() - parseDate(windowStart).getTime()) / 86_400_000) + 1
+      : 0,
+    debtPayments,
+    overdueBills: pendingBills.filter((b: BillItem) => b.due_date && b.due_date < today).length,
+    cushion: Math.max(totalIncome - totalExpenses, goalsSaved),
+  });
 
   return {
-    total_balance: totalIncome - totalExpenses,
+    total_balance: totalIncome - totalExpenses - totalSaved,
     total_income: totalIncome,
     total_expenses: totalExpenses,
+    total_saved: totalSaved,
     monthly_income: monthlyIncome,
     budget_income: budgetIncome,
     monthly_expenses: monthlyExpenses,
+    monthly_saved: monthlySaved,
     pending_bills_total: pendingBills.reduce((sum: number, item: BillItem) => sum + item.amount, 0),
     pending_bills_count: pendingBills.length,
     upcoming_bills: upcomingBills,
-    health_score: healthScore,
+    health_score: health.score,
+    health_factors: health.factors,
     spending_by_category: spendingByCategory,
     monthly_trend: monthlyTrend,
     recent_transactions: recentTransactions,
     active_debts_total: activeDebtsTotal,
-    savings_progress: totalTarget > 0 ? Math.round((totalSaved / totalTarget) * 100) : 0,
+    savings_progress: totalTarget > 0 ? Math.round((goalsSaved / totalTarget) * 100) : 0,
   };
 }
 

@@ -1,15 +1,16 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
 import { calculatePayoff } from '../services/payoff';
+import { userIdOf } from '../utils/user';
 
 // GET /api/debts
 export async function getDebts(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { active } = req.query;
 
-    let query = userId ? 'SELECT * FROM debts WHERE user_id = $1' : 'SELECT * FROM debts WHERE 1=1';
-    const params: any[] = userId ? [userId] : [];
+    let query = 'SELECT * FROM debts WHERE user_id = $1';
+    const params: any[] = [userId];
 
     if (active !== undefined) {
       query += ` AND is_active = $${params.length + 1}`;
@@ -37,7 +38,7 @@ export async function getDebts(req: Request, res: Response) {
 // POST /api/debts
 export async function createDebt(req: Request, res: Response) {
   try {
-    const userId = req.user!.id;
+    const userId = userIdOf(req);
     const { name, total_amount, current_balance, interest_rate, minimum_payment, due_date } = req.body;
 
     const result = await pool.query(
@@ -56,7 +57,7 @@ export async function createDebt(req: Request, res: Response) {
 // PUT /api/debts/:id
 export async function updateDebt(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { id } = req.params;
     const { name, total_amount, current_balance, interest_rate, minimum_payment, due_date, is_active } = req.body;
 
@@ -74,8 +75,8 @@ export async function updateDebt(req: Request, res: Response) {
     if (is_active !== undefined) { setClauses.push(`is_active = $${idx++}`); params.push(is_active); }
 
     params.push(id);
-    const whereClause = userId ? `AND user_id = $${idx + 1}` : '';
-    if (userId) params.push(userId);
+    const whereClause = `AND user_id = $${idx + 1}`;
+    params.push(userId);
 
     const result = await pool.query(
       `UPDATE debts SET ${setClauses.join(', ')} WHERE id = $${idx} ${whereClause} RETURNING *`,
@@ -96,14 +97,10 @@ export async function updateDebt(req: Request, res: Response) {
 // DELETE /api/debts/:id
 export async function deleteDebt(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { id } = req.params;
-    const query = userId
-      ? 'DELETE FROM debts WHERE id = $1 AND user_id = $2 RETURNING id'
-      : 'DELETE FROM debts WHERE id = $1 RETURNING id';
-    const params = userId ? [id, userId] : [id];
-
-    const result = await pool.query(query, params);
+    const result = await pool.query(
+      'DELETE FROM debts WHERE id = $1 AND user_id = $2 RETURNING id', [id, userId]);
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Debt not found' });
     }
@@ -117,7 +114,7 @@ export async function deleteDebt(req: Request, res: Response) {
 // GET /api/debts/payoff?method=snowball|avalanche&extra_payment=
 export async function getPayoffPlan(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const method = (req.query.method as string) || 'snowball';
     if (method !== 'snowball' && method !== 'avalanche') {
       return res.status(400).json({ error: 'Method must be snowball or avalanche' });
@@ -127,12 +124,9 @@ export async function getPayoffPlan(req: Request, res: Response) {
       return res.status(400).json({ error: 'Extra payment must be a non-negative number' });
     }
 
-    const query = userId
-      ? 'SELECT * FROM debts WHERE user_id = $1 AND is_active = true AND current_balance > 0 ORDER BY id'
-      : 'SELECT * FROM debts WHERE is_active = true AND current_balance > 0 ORDER BY id';
-    const params = userId ? [userId] : [];
-
-    const debtsResult = await pool.query(query, params);
+    const debtsResult = await pool.query(
+      'SELECT * FROM debts WHERE user_id = $1 AND is_active = true AND current_balance > 0 ORDER BY id',
+      [userId]);
 
     const plan = calculatePayoff(
       debtsResult.rows.map((d: any) => ({

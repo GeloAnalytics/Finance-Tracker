@@ -73,7 +73,8 @@ api/index.ts               Vercel Function wrapping the Express app
 - **Bills and to-buy items** — due-date badges; completing an item records an expense in the same database transaction. Reopening asks whether to keep or remove that expense.
 - **Debts** — snowball and avalanche simulation. The monthly budget stays fixed, so a cleared debt's minimum rolls to the next. Plans that cannot finish within 30 years are reported as such.
 - **Savings goals** — contributions, completion that follows the amounts, a planning calculator.
-- **Dashboard** — balance, month totals, health score (0–100), upcoming bills, recent activity, spending by category, 6-month trend.
+- **Dashboard** — available balance, money set aside, month totals, health score, upcoming bills, recent activity, spending by category, 6-month trend. Expenses filed under a savings category (Savings, Emergency Fund, Investments) are money set aside: they lower the available balance but are not counted as spending.
+- **Health score (0–100)** — over the last 90 days: savings rate (40 points, full at 20%), monthly debt payments against income (30, none at 40%), overdue bills (15) and months of spending covered by money kept (15, full at 3). A debt with no minimum payment counts 5% of its balance a month. With no income in the period there is no score.
 - **Advisor** — Gemini chat with the user's figures as context. History shows the newest 50 messages. Limited to 20 messages per account per 10 minutes.
 - **Demo mode** — every feature on sample data in the browser, with no server calls.
 
@@ -111,6 +112,7 @@ Add a migration for every change and mirror it in `init.ts`; CI runs both agains
 ## 6. Security
 
 - Zod validates write endpoints; SQL is parameterized.
+- Every query on user data is filtered by the signed-in account; a request without one fails (`utils/user.ts`).
 - User and model text is escaped or sanitized before it reaches `innerHTML`.
 - CORS allows the configured origins, the deployment's Vercel hostnames and the Android app's `https://localhost`. State-changing requests from other origins are refused.
 - The web app is served with a Content-Security-Policy (`vercel.json`, `render.yaml`).

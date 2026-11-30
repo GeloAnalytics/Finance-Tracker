@@ -4,7 +4,7 @@ import { getToday, monthYearOf } from '../utils/dates';
 
 const DEFAULT_MODEL = 'gemini-3.6-flash';
 
-async function getFinancialContext(userId: number | undefined, today: string): Promise<string> {
+export async function getFinancialContext(userId: number, today: string): Promise<string> {
   const [finances, debts, savings, budget] = await Promise.all([
     analyzeUserFinances(userId, today),
     analyzeUserDebts(userId),
@@ -29,8 +29,7 @@ ${budget}
 `;
 }
 
-async function getRecentChatHistory(userId?: number, limit = 8): Promise<{ role: string; content: string }[]> {
-  if (!userId) return [];
+async function getRecentChatHistory(userId: number, limit = 8): Promise<{ role: string; content: string }[]> {
   try {
     const result = await pool.query(
       `SELECT role, content FROM (
@@ -51,7 +50,7 @@ async function getRecentChatHistory(userId?: number, limit = 8): Promise<{ role:
 
 export async function generateAdvisorResponse(
   userMessage: string,
-  userId?: number,
+  userId: number,
   today: string = getToday(),
 ): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -107,41 +106,40 @@ When answering the user's question, reference their actual data if it's relevant
   }
 }
 
-async function analyzeUserFinances(userId: number | undefined, today: string): Promise<string> {
+async function analyzeUserFinances(userId: number, today: string): Promise<string> {
   try {
     const { month, year } = monthYearOf(today);
 
-    const uClause = userId ? 'AND user_id = $3' : '';
-    const params = userId ? [month, year, userId] : [month, year];
-
     const monthly = await pool.query(`
-      SELECT type, COALESCE(SUM(amount), 0) as total FROM transactions
-      WHERE EXTRACT(MONTH FROM date) = $1 AND EXTRACT(YEAR FROM date) = $2 ${uClause} GROUP BY type
-    `, params);
+      SELECT CASE WHEN t.type = 'expense' AND c.budget_group = 'savings' THEN 'saved' ELSE t.type END AS kind,
+        COALESCE(SUM(t.amount), 0) AS total
+      FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+      WHERE EXTRACT(MONTH FROM t.date) = $1 AND EXTRACT(YEAR FROM t.date) = $2 AND t.user_id = $3
+      GROUP BY 1
+    `, [month, year, userId]);
 
-    let income = 0, expenses = 0;
+    let income = 0, expenses = 0, saved = 0;
     monthly.rows.forEach((r: any) => {
-      if (r.type === 'income') income = parseFloat(r.total);
-      if (r.type === 'expense') expenses = parseFloat(r.total);
+      if (r.kind === 'income') income = parseFloat(r.total);
+      if (r.kind === 'expense') expenses = parseFloat(r.total);
+      if (r.kind === 'saved') saved = parseFloat(r.total);
     });
 
-    if (income === 0 && expenses === 0) {
+    if (income === 0 && expenses === 0 && saved === 0) {
       return `No transactions recorded yet this month.`;
     }
 
     const savingsRate = income > 0 ? ((income - expenses) / income * 100) : 0;
-    return `This month's income: ₱${income.toLocaleString()}, expenses: ₱${expenses.toLocaleString()}, net: ₱${(income - expenses).toLocaleString()} (${savingsRate.toFixed(1)}% savings rate).\n`;
+    return `This month's income: ₱${income.toLocaleString()}, expenses: ₱${expenses.toLocaleString()}, set aside in savings and investments: ₱${saved.toLocaleString()} (not counted as spending), not spent: ₱${(income - expenses).toLocaleString()} (${savingsRate.toFixed(1)}% savings rate).\n`;
   } catch {
     return `Could not fetch finance data.`;
   }
 }
 
-async function analyzeUserDebts(userId?: number): Promise<string> {
+async function analyzeUserDebts(userId: number): Promise<string> {
   try {
-    const uClause = userId ? 'WHERE user_id = $1 AND is_active = true' : 'WHERE is_active = true';
-    const params = userId ? [userId] : [];
-
-    const debts = await pool.query(`SELECT * FROM debts ${uClause} ORDER BY interest_rate DESC`, params);
+    const debts = await pool.query(
+      'SELECT * FROM debts WHERE user_id = $1 AND is_active = true ORDER BY interest_rate DESC', [userId]);
     if (debts.rows.length === 0) {
       return `No active debts recorded.`;
     }
@@ -156,12 +154,10 @@ async function analyzeUserDebts(userId?: number): Promise<string> {
   }
 }
 
-async function analyzeUserSavings(userId?: number): Promise<string> {
+async function analyzeUserSavings(userId: number): Promise<string> {
   try {
-    const uClause = userId ? 'WHERE user_id = $1' : '';
-    const params = userId ? [userId] : [];
-
-    const goals = await pool.query(`SELECT * FROM savings_goals ${uClause} ORDER BY is_completed ASC`, params);
+    const goals = await pool.query(
+      'SELECT * FROM savings_goals WHERE user_id = $1 ORDER BY is_completed ASC', [userId]);
     if (goals.rows.length === 0) {
       return `No savings goals set.`;
     }
@@ -176,21 +172,17 @@ async function analyzeUserSavings(userId?: number): Promise<string> {
   }
 }
 
-async function analyzeUserBudget(userId: number | undefined, today: string): Promise<string> {
+async function analyzeUserBudget(userId: number, today: string): Promise<string> {
   try {
     const { month, year } = monthYearOf(today);
-
-    const uClauseBudget = userId ? 'AND b.user_id = $3' : '';
-    const uClauseTrans = userId ? 'AND user_id = $3' : '';
-    const params = userId ? [month, year, userId] : [month, year];
 
     const budgets = await pool.query(`
       SELECT b.amount as budget, c.name, COALESCE(s.total, 0) as spent
       FROM budgets b JOIN categories c ON b.category_id = c.id
       LEFT JOIN (SELECT category_id, SUM(amount) as total FROM transactions
-        WHERE type='expense' AND EXTRACT(MONTH FROM date)=$1 AND EXTRACT(YEAR FROM date)=$2 ${uClauseTrans} GROUP BY category_id
-      ) s ON b.category_id = s.category_id WHERE b.month=$1 AND b.year=$2 ${uClauseBudget} ORDER BY c.name
-    `, params);
+        WHERE type='expense' AND EXTRACT(MONTH FROM date)=$1 AND EXTRACT(YEAR FROM date)=$2 AND user_id = $3 GROUP BY category_id
+      ) s ON b.category_id = s.category_id WHERE b.month=$1 AND b.year=$2 AND b.user_id = $3 ORDER BY c.name
+    `, [month, year, userId]);
     if (budgets.rows.length === 0) {
       return `No budgets set for this month.`;
     }

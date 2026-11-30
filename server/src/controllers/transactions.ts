@@ -1,20 +1,16 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
 import { getToday } from '../utils/dates';
+import { userIdOf } from '../utils/user';
 
 const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
 
-function buildTransactionFilters(query: Request['query'], userId?: number) {
+function buildTransactionFilters(query: Request['query'], userId: number) {
   const { type, category_id, from, to, search } = query;
-  let clause = ' WHERE 1=1';
-  const params: any[] = [];
-  let paramIdx = 1;
-
-  if (userId) {
-    clause += ` AND t.user_id = $${paramIdx++}`;
-    params.push(userId);
-  }
+  let clause = ' WHERE t.user_id = $1';
+  const params: any[] = [userId];
+  let paramIdx = 2;
 
   if (type) {
     clause += ` AND t.type = $${paramIdx++}`;
@@ -52,7 +48,7 @@ function parsePagination(query: Request['query']) {
 // GET /api/transactions?type=&category_id=&from=&to=&limit=&offset=
 export async function getTransactions(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { clause, params, nextParamIdx } = buildTransactionFilters(req.query, userId);
     const { limit, offset } = parsePagination(req.query);
 
@@ -84,7 +80,7 @@ export async function getTransactions(req: Request, res: Response) {
 // POST /api/transactions
 export async function createTransaction(req: Request, res: Response) {
   try {
-    const userId = req.user!.id;
+    const userId = userIdOf(req);
     const { type, amount, category_id, description, date } = req.body;
 
     const result = await pool.query(
@@ -111,7 +107,7 @@ export async function createTransaction(req: Request, res: Response) {
 // PUT /api/transactions/:id
 export async function updateTransaction(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { id } = req.params;
     const { type, amount, category_id, description, date } = req.body;
 
@@ -127,8 +123,8 @@ export async function updateTransaction(req: Request, res: Response) {
     if (date !== undefined) { setClauses.push(`date = $${idx++}`); params.push(date); }
 
     params.push(id);
-    const whereClause = userId ? `AND user_id = $${idx + 1}` : '';
-    if (userId) params.push(userId);
+    const whereClause = `AND user_id = $${idx + 1}`;
+    params.push(userId);
 
     const result = await pool.query(
       `UPDATE transactions SET ${setClauses.join(', ')} WHERE id = $${idx} ${whereClause} RETURNING *`,
@@ -156,14 +152,10 @@ export async function updateTransaction(req: Request, res: Response) {
 // DELETE /api/transactions/:id
 export async function deleteTransaction(req: Request, res: Response) {
   try {
-    const userId = req.user?.id;
+    const userId = userIdOf(req);
     const { id } = req.params;
-    const query = userId
-      ? 'DELETE FROM transactions WHERE id = $1 AND user_id = $2 RETURNING id'
-      : 'DELETE FROM transactions WHERE id = $1 RETURNING id';
-    const params = userId ? [id, userId] : [id];
-
-    const result = await pool.query(query, params);
+    const result = await pool.query(
+      'DELETE FROM transactions WHERE id = $1 AND user_id = $2 RETURNING id', [id, userId]);
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Transaction not found' });
     }
