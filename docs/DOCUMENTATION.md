@@ -1,6 +1,6 @@
 # OneHarbor — System Documentation
 
-OneHarbor is a multi-user personal finance tracker with an AI financial advisor. Each account logs income and expenses, sets budgets, tracks bills, debts and savings goals, and can get Gemini-powered answers that take its own figures into account.
+OneHarbor is a multi-user personal finance tracker with an AI financial advisor, plus a set of household tools. Each account logs income and expenses, sets budgets, tracks bills, debts and savings goals, and can get Gemini-powered answers that take its own figures into account. The same account also keeps a grocery list, tasks, a cookbook and a meal plan.
 
 - Currency: Philippine Peso (₱)
 - Architecture: TypeScript SPA (client) + Express REST API (server) + PostgreSQL
@@ -77,6 +77,10 @@ api/index.ts               Vercel Function wrapping the Express app
 - **Dashboard** — available balance, money set aside, month totals, health score, upcoming bills, recent activity, spending by category, 6-month trend. Expenses filed under a savings category (Savings, Emergency Fund, Investments) are money set aside: they lower the available balance but are not counted as spending.
 - **Health score (0–100)** — over the last 90 days: savings rate (40 points, full at 20%), monthly debt payments against income (30, none at 40%), overdue bills (15) and months of spending covered by money kept (15, full at 3). A debt with no minimum payment counts 5% of its balance a month. With no income in the period there is no score.
 - **Advisor** — Gemini chat with the user's figures as context. History shows the newest 50 messages. Limited to 20 messages per account per 10 minutes.
+- **Groceries** — a checklist grouped by aisle (the aisle is guessed from the name), with quantity, unit and an estimated price per line, and running totals. "Buy again" chips come from past trips. **Finish shopping** removes the checked items and can record one Groceries expense, in the same database transaction.
+- **Tasks** — four priorities (urgent, high, medium, low), due dates, and an optional "in progress" status. A task can have steps (subtasks, one level) with a progress bar; finishing a task finishes its steps. Views: Today (due today or overdue), Upcoming, All open, Done.
+- **Cookbook** — dishes you cook or order, each with meal types, servings, prep time, ingredients (quantity, unit, name), instructions and a favorite flag. Search covers dish names and ingredients. "Add to groceries" scales the ingredients to the servings asked for.
+- **Meal plan** — breakfast, lunch, dinner and snack for each day of a week (Monday first). A meal is a cookbook dish or free text. **Shopping list** adds the ingredients of every planned dish in a date range to the grocery list; a dish planned twice counts twice, and matching items are topped up instead of repeated.
 - **Demo mode** — every feature on sample data in the browser, with no server calls.
 - **Update notice (Android)** — compares the installed version with the latest GitHub release and links to its APK. See the [README](../README.md#update-notices).
 
@@ -84,7 +88,7 @@ api/index.ts               Vercel Function wrapping the Express app
 
 ## 4. Database
 
-Tables: `users`, `categories`, `transactions`, `budgets`, `debts`, `savings_goals`, `bills_and_items`, `user_budget_allocations`, `chat_messages`, `admin_access_log`. User data carries `user_id` with `ON DELETE CASCADE`. `bills_and_items.paid_transaction_id` links a completed item to its expense.
+Tables: `users`, `categories`, `transactions`, `budgets`, `debts`, `savings_goals`, `bills_and_items`, `user_budget_allocations`, `chat_messages`, `admin_access_log`, and for the home modules `grocery_items`, `tasks`, `dishes`, `dish_ingredients`, `meal_plan_entries`. User data carries `user_id` with `ON DELETE CASCADE` (ingredients follow their dish). `bills_and_items.paid_transaction_id` links a completed item to its expense. Finished grocery items keep `archived_at` so they can be suggested again. A planned meal keeps its `title` if its dish is deleted. Home-module data is private to each account; sharing it between people is not built.
 
 The schema is applied two ways, which must be kept in step:
 
@@ -138,6 +142,10 @@ All routes are under `/api` and need a session, except `/api/auth/*` and `/api/h
 | Bills | `GET /bills?item_type=&status=`, `POST`, `PUT /:id` (`remove_payment` with `status: "pending"`), `DELETE /:id`, `POST /:id/pay-or-buy` |
 | Debts | `GET /debts`, `POST`, `PUT /:id`, `DELETE /:id`, `GET /debts/payoff?method=snowball\|avalanche&extra_payment=` |
 | Savings | `GET /savings`, `POST`, `PUT /:id`, `DELETE /:id`, `POST /:id/contribute` |
+| Groceries | `GET /groceries`, `GET /groceries/suggestions`, `POST`, `PUT /:id`, `DELETE /:id`, `POST /groceries/finish` (`log_expense`, `amount`) |
+| Tasks | `GET /tasks?scope=open\|done` (subtasks nested), `POST` (`parent_id` makes a subtask), `PUT /:id`, `DELETE /:id` |
+| Dishes | `GET /dishes`, `POST`, `PUT /:id` (`ingredients` replaces the list), `DELETE /:id`, `POST /:id/to-groceries` (`servings`) |
+| Meals | `GET /meals?from=&to=` (62 days at most), `POST`, `PUT /:id`, `DELETE /:id`, `POST /meals/shopping-list` (`from`, `to`) |
 | Dashboard | `GET /dashboard/summary`, `GET /categories?type=` |
 | Advisor | `POST /advisor/chat`, `GET`/`DELETE /advisor/history` |
 | Admin | `GET /admin/users`, `GET /admin/users/:id/overview` (logged, read-only) |

@@ -32,6 +32,8 @@ export function initRouter() {
       // Dynamic overlays are mounted outside #page-container so fixed modals
       // stay viewport-bound. Close stale overlays when changing routes.
       document.getElementById('bills-modal-overlay')?.remove();
+      // Views that mount their own dialogs on <body> mark them with this class.
+      document.querySelectorAll('.view-modal').forEach(overlay => overlay.remove());
       document.querySelectorAll('.modal-overlay').forEach(overlay => overlay.classList.add('hidden'));
       currentPage = page;
 

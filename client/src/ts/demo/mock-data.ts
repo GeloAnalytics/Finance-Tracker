@@ -3,6 +3,8 @@
 // Purely client-side dummy data (Philippine Peso amounts) used to power the
 // live portfolio demo. Nothing here ever touches the real API or database.
 
+import type { HomeDemoData } from './mock-home-data.js';
+
 export interface DemoCategory {
   id: number;
   name: string;
@@ -65,6 +67,9 @@ export interface DemoData {
   savingsGoals: DemoSavingsGoal[];
   chatMessages: DemoChatMessage[];
   nextIds: { transaction: number; budget: number; debt: number; savingsGoal: number; chat: number };
+  /** Groceries, tasks, cookbook and meals. Created on first use, so a demo
+   *  saved before these modules existed still loads. */
+  home?: HomeDemoData;
 }
 
 const CATEGORIES: DemoCategory[] = [

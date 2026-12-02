@@ -3,6 +3,7 @@
  * genre: modern-minimal · theme: custom (tokens.css) · nav: side rail (wide) / bottom tabs (narrow)
  */
 @import './tokens.css';
+@import './home.css';
 
 /* ── Base ─────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }

@@ -8,6 +8,10 @@ import { renderDebts } from './views/debts.js';
 import { renderSavings } from './views/savings.js';
 import { renderAdvisor } from './views/advisor.js';
 import { renderBills } from './views/bills.js';
+import { renderGroceries } from './views/groceries.js';
+import { renderTasks } from './views/tasks.js';
+import { renderMeals } from './views/meals.js';
+import { renderCookbook } from './views/cookbook.js';
 import { renderLoginScreen } from './views/login.js';
 import { renderLandingScreen } from './views/landing.js';
 import { checkSession, logout, User } from './auth.js';
@@ -42,8 +46,12 @@ registerRoute('debts', renderDebts);
 registerRoute('savings', renderSavings);
 registerRoute('advisor', renderAdvisor);
 registerRoute('bills', renderBills);
+registerRoute('groceries', renderGroceries);
+registerRoute('tasks', renderTasks);
+registerRoute('meals', renderMeals);
+registerRoute('cookbook', renderCookbook);
 
-const MORE_PAGES = ['bills', 'debts', 'savings', 'advisor'];
+const MORE_PAGES = ['bills', 'debts', 'savings', 'advisor', 'groceries', 'tasks', 'meals', 'cookbook'];
 
 // The bottom tab bar's "More" sheet.
 const setupMoreSheet = () => {

@@ -27,6 +27,24 @@ import type {
   CreateBillDTO,
   UpdateBillDTO,
 } from './types';
+import type {
+  GroceryResponse,
+  GroceryItem,
+  GrocerySuggestion,
+  CreateGroceryDTO,
+  UpdateGroceryDTO,
+  FinishShoppingResult,
+  GroceryMergeResult,
+  Task,
+  CreateTaskDTO,
+  UpdateTaskDTO,
+  Dish,
+  CreateDishDTO,
+  UpdateDishDTO,
+  MealEntry,
+  CreateMealDTO,
+  UpdateMealDTO,
+} from './types-home';
 import { isDemoMode } from './demo/demo-state.js';
 import { mockApi } from './demo/mock-api.js';
 import { getApiBase } from './config.js';
@@ -125,6 +143,38 @@ const liveApi = {
   deleteBill: (id: number) => request<{ message: string; id: number }>(`/bills/${id}`, { method: 'DELETE' }),
   payOrBuyItem: (id: number, createTransaction?: boolean) =>
     request<{ item: BillItem; transaction: any }>(`/bills/${id}/pay-or-buy`, { method: 'POST', body: JSON.stringify({ create_transaction: createTransaction ?? true }) }),
+
+  // Groceries
+  getGroceries: () => request<GroceryResponse>('/groceries'),
+  getGrocerySuggestions: () => request<GrocerySuggestion[]>('/groceries/suggestions'),
+  createGrocery: (data: CreateGroceryDTO) => request<GroceryItem>('/groceries', { method: 'POST', body: JSON.stringify(data) }),
+  updateGrocery: (id: number, data: UpdateGroceryDTO) =>
+    request<GroceryItem>(`/groceries/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteGrocery: (id: number) => request<{ message: string; id: number }>(`/groceries/${id}`, { method: 'DELETE' }),
+  finishShopping: (logExpense: boolean, amount?: number | null) =>
+    request<FinishShoppingResult>('/groceries/finish', { method: 'POST', body: JSON.stringify({ log_expense: logExpense, amount: amount ?? null }) }),
+
+  // Tasks
+  getTasks: (scope: 'open' | 'done' = 'open') => request<Task[]>(`/tasks${query({ scope })}`),
+  createTask: (data: CreateTaskDTO) => request<Task>('/tasks', { method: 'POST', body: JSON.stringify(data) }),
+  updateTask: (id: number, data: UpdateTaskDTO) => request<Task>(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteTask: (id: number) => request<{ message: string; id: number }>(`/tasks/${id}`, { method: 'DELETE' }),
+
+  // Cookbook
+  getDishes: () => request<Dish[]>('/dishes'),
+  createDish: (data: CreateDishDTO) => request<Dish>('/dishes', { method: 'POST', body: JSON.stringify(data) }),
+  updateDish: (id: number, data: UpdateDishDTO) => request<Dish>(`/dishes/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteDish: (id: number) => request<{ message: string; id: number }>(`/dishes/${id}`, { method: 'DELETE' }),
+  dishToGroceries: (id: number, servings?: number) =>
+    request<GroceryMergeResult>(`/dishes/${id}/to-groceries`, { method: 'POST', body: JSON.stringify(servings ? { servings } : {}) }),
+
+  // Meal plan
+  getMeals: (from: string, to: string) => request<MealEntry[]>(`/meals${query({ from, to })}`),
+  createMeal: (data: CreateMealDTO) => request<MealEntry>('/meals', { method: 'POST', body: JSON.stringify(data) }),
+  updateMeal: (id: number, data: UpdateMealDTO) => request<MealEntry>(`/meals/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteMeal: (id: number) => request<{ message: string; id: number }>(`/meals/${id}`, { method: 'DELETE' }),
+  mealsToGroceries: (from: string, to: string) =>
+    request<GroceryMergeResult>('/meals/shopping-list', { method: 'POST', body: JSON.stringify({ from, to }) }),
 };
 
 // Demo mode never touches the real backend — swap in the fully client-side
