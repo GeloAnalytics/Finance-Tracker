@@ -20,5 +20,24 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'off',
     },
   },
+  {
+    // A module may use another module only through its index.ts, so each one
+    // can change inside without breaking the rest. See docs/ARCHITECTURE.md.
+    files: ['src/ts/modules/*/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              // "../<module>/<file>", but not "../../shared/file" or "../<module>/index".
+              regex: '^\\.\\./[^./][^/]*/(?!index(\\.js)?$).+',
+              message: 'Import another module through its index.ts (for example "../groceries"), not its internal files.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   prettier
 );

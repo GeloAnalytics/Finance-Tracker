@@ -13,10 +13,7 @@ import advisorRoutes from './routes/advisor';
 import { requireAuth } from './middleware/auth';
 
 import billRoutes from './routes/bills';
-import groceryRoutes from './routes/groceries';
-import taskRoutes from './routes/tasks';
-import dishRoutes from './routes/dishes';
-import mealRoutes from './routes/meals';
+import { mountModules } from './modules';
 import adminRoutes from './routes/admin';
 import { requireAdmin } from './middleware/auth';
 import { initializeDatabase } from './db/init';
@@ -141,10 +138,7 @@ app.use('/api/budgets', requireAuth, budgetRoutes);
 app.use('/api/debts', requireAuth, debtRoutes);
 app.use('/api/savings', requireAuth, savingsRoutes);
 app.use('/api/bills', requireAuth, billRoutes);
-app.use('/api/groceries', requireAuth, groceryRoutes);
-app.use('/api/tasks', requireAuth, taskRoutes);
-app.use('/api/dishes', requireAuth, dishRoutes);
-app.use('/api/meals', requireAuth, mealRoutes);
+mountModules(app, requireAuth);
 app.use('/api/dashboard', requireAuth, dashboardRoutes);
 app.use('/api/categories', requireAuth, (req, res) => {
   // Forward to dashboard categories handler

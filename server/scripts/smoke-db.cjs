@@ -21,8 +21,231 @@ const { app } = require('../dist/app');
 const pool = require('../dist/db/connection').default;
 const { initializeDatabase } = require('../dist/db/init');
 const { getFinancialContext } = require('../dist/services/advisor-engine');
+const { addToGroceryList } = require('../dist/modules/groceries');
 
 const today = new Date().toISOString().slice(0, 10);
+const dayAfter = n => new Date(Date.parse(today) + n * 86400000).toISOString().slice(0, 10);
+
+// Groceries, tasks, cookbook and meal plan, end to end. Returns the ids another
+// account must not be able to reach.
+async function homeModules({ call, userId, category, expenses }) {
+  const onList = async name => (await call('get', '/groceries')).data.find(i => i.name === name);
+
+  // ── Groceries ────────────────────────────────────────────────────
+  const milk = await call('post', '/groceries', { name: 'Fresh milk', quantity: 2, unit: 'L', price: 190 }, 201);
+  assert.equal(milk.aisle, 'dairy', 'aisle is guessed from the name');
+  assert.equal(milk.quantity, 2, 'NUMERIC comes back as a number');
+  const rice = await call('post', '/groceries', { name: 'Rice', quantity: 5, unit: 'kg', price: 330, aisle: 'other' }, 201);
+  assert.equal(rice.aisle, 'other', 'a chosen aisle wins over the guess');
+  await call('post', '/groceries', { name: 'Saffron', quantity: 0.001 }, 400);
+  await call('post', '/groceries', { name: 'Eggs', aisle: 'moon' }, 400);
+  await call('put', '/groceries/abc', { price: 1 }, 400);
+  await call('put', '/groceries/99999999999', { price: 1 }, 400);
+  await call('delete', '/groceries/0', undefined, 400);
+
+  await call('put', `/groceries/${milk.id}`, { is_checked: true });
+  let list = await call('get', '/groceries');
+  assert.deepEqual(list.data.map(i => i.name), ['Rice', 'Fresh milk'], 'unchecked items come first');
+  assert.deepEqual([list.estimated_total, list.checked_total, list.remaining_count], [520, 190, 1]);
+
+  const cleared = await call('put', `/groceries/${rice.id}`, { unit: '', note: 'big sack' });
+  assert.deepEqual([cleared.unit, cleared.note], [null, 'big sack'], 'an empty unit is stored as none');
+
+  const expensesBefore = await expenses();
+  const trip = await call('post', '/groceries/finish', { log_expense: true, amount: 200 });
+  assert.equal(trip.archived, 1);
+  assert.equal(trip.transaction.amount, 200);
+  assert.equal(trip.transaction.category_id, category('Groceries').id);
+  assert.equal(trip.transaction.date, today);
+  assert.equal(await expenses(), expensesBefore + 1);
+  await call('post', '/groceries/finish', {}, 400);
+  await call('put', `/groceries/${milk.id}`, { price: 1 }, 404);
+  await call('delete', `/groceries/${milk.id}`, undefined, 404);
+
+  // Finishing without the expense records nothing
+  await call('post', '/groceries/finish', { log_expense: true, amount: -5 }, 400);
+  await call('put', `/groceries/${rice.id}`, { is_checked: true });
+  const skipped = await call('post', '/groceries/finish', { log_expense: false });
+  assert.equal(skipped.transaction, null);
+  assert.equal(await expenses(), expensesBefore + 1);
+
+  assert.deepEqual((await call('get', '/groceries/suggestions')).map(s => s.name), ['Rice', 'Fresh milk'],
+    'suggestions are newest first');
+  await call('post', '/groceries', { name: 'fresh MILK' }, 201);
+  assert.deepEqual((await call('get', '/groceries/suggestions')).map(s => s.name), ['Rice'],
+    'an item already on the list is not suggested, whatever its case');
+
+  // History older than 180 days is dropped when a trip finishes
+  await pool.query(
+    "INSERT INTO grocery_items (user_id, name, archived_at) VALUES ($1, 'Ancient item', NOW() - INTERVAL '400 days')", [userId]);
+  assert.ok((await call('get', '/groceries/suggestions')).some(s => s.name === 'Ancient item'));
+  const fresh = await onList('fresh MILK');
+  await call('put', `/groceries/${fresh.id}`, { is_checked: true });
+  await call('post', '/groceries/finish', {});
+  assert.ok(!(await call('get', '/groceries/suggestions')).some(s => s.name === 'Ancient item'));
+
+  // ── Tasks ────────────────────────────────────────────────────────
+  const big = await call('post', '/tasks', { title: 'Move house', priority: 'high', due_date: today }, 201);
+  const step1 = await call('post', '/tasks', { title: 'Book movers', parent_id: big.id }, 201);
+  await call('post', '/tasks', { title: 'Pack', parent_id: big.id }, 201);
+  await call('post', '/tasks', { title: 'Nested', parent_id: step1.id }, 400);
+  const urgent = await call('post', '/tasks', { title: 'Call dentist', priority: 'urgent', notes: 'ask about Friday' }, 201);
+  await call('post', '/tasks', { title: 'Garage', priority: 'low' }, 201);
+  await call('post', '/tasks', { title: 'Later', priority: 'high', due_date: dayAfter(5) }, 201);
+  await call('post', '/tasks', { title: 'Bad', priority: 'asap' }, 400);
+
+  const open = await call('get', '/tasks');
+  assert.deepEqual(open.map(t => t.title), ['Call dentist', 'Move house', 'Later', 'Garage'],
+    'priority first, then the earliest due date');
+  assert.deepEqual(open[1].subtasks.map(s => s.title), ['Book movers', 'Pack']);
+  assert.equal(open[1].due_date, today);
+
+  await call('put', `/tasks/${step1.id}`, { status: 'doing' });
+  const finished = await call('put', `/tasks/${big.id}`, { status: 'done' });
+  assert.equal(finished.status, 'done');
+  assert.ok(finished.completed_at);
+  const doneTask = (await call('get', '/tasks?scope=done')).find(t => t.id === big.id);
+  assert.ok(doneTask.subtasks.length === 2 && doneTask.subtasks.every(s => s.status === 'done' && s.completed_at),
+    'finishing a task finishes its steps');
+  const reopened = await call('put', `/tasks/${big.id}`, { status: 'todo' });
+  assert.equal(reopened.completed_at, null);
+  const taskById = async id => (await call('get', '/tasks')).find(t => t.id === id);
+
+  await call('put', `/tasks/${big.id}`, { status: 'done' });
+  await call('put', `/tasks/${step1.id}`, { status: 'todo' });
+  const afterStepReopened = await taskById(big.id);
+  assert.ok(afterStepReopened, 'reopening a step reopens its task');
+  assert.equal(afterStepReopened.completed_at, null);
+
+  await call('put', `/tasks/${big.id}`, { status: 'done' });
+  await call('post', '/tasks', { title: 'Clean old flat', parent_id: big.id }, 201);
+  const withNewStep = await taskById(big.id);
+  assert.ok(withNewStep, 'adding a step reopens a finished task');
+  assert.deepEqual(withNewStep.subtasks.map(s => s.status), ['done', 'done', 'todo']);
+
+  const blanked = await call('put', `/tasks/${urgent.id}`, { notes: '', due_date: null });
+  assert.deepEqual([blanked.notes, blanked.due_date], [null, null]);
+  await call('put', `/tasks/${urgent.id}`, {}, 400);
+
+  await call('delete', `/tasks/${big.id}`);
+  const orphans = await pool.query('SELECT COUNT(*)::int AS n FROM tasks WHERE parent_id = $1', [big.id]);
+  assert.equal(orphans.rows[0].n, 0, 'deleting a task deletes its steps');
+
+  // ── Cookbook ─────────────────────────────────────────────────────
+  const tricky = 'Sauce, "special" {braces} \\ back\'slash';
+  const adobo = await call('post', '/dishes', {
+    name: 'Chicken adobo', meal_types: ['lunch', 'dinner', 'lunch'], servings: 4, prep_minutes: 45,
+    ingredients: [
+      { name: 'Chicken thighs', quantity: 1, unit: 'kg' },
+      { name: tricky, quantity: 0.5, unit: 'cup' },
+      { name: 'Salt' },
+    ],
+  }, 201);
+  assert.deepEqual(adobo.meal_types, ['lunch', 'dinner'], 'repeated meal types are dropped');
+  assert.deepEqual(adobo.ingredients.map(i => [i.name, i.quantity, i.unit]),
+    [['Chicken thighs', 1, 'kg'], [tricky, 0.5, 'cup'], ['Salt', null, null]],
+    'ingredients round-trip in order, including awkward characters');
+  const takeout = await call('post', '/dishes', { name: 'Takeout', kind: 'order' }, 201);
+  assert.deepEqual([takeout.ingredients, takeout.meal_types, takeout.servings], [[], [], 1]);
+  await call('post', '/dishes', { name: 'X', meal_types: ['brunch'] }, 400);
+  await call('post', '/dishes', { name: 'X', ingredients: [{ name: 'Y', quantity: 0.001 }] }, 400);
+
+  const favorite = await call('put', `/dishes/${adobo.id}`, { is_favorite: true });
+  assert.equal(favorite.ingredients.length, 3, 'changing other fields keeps the ingredients');
+  const edited = await call('put', `/dishes/${adobo.id}`, {
+    ingredients: [{ name: 'Garlic', quantity: 1, unit: 'head' }, { name: 'Chicken thighs', quantity: 1, unit: 'kg' }],
+  });
+  assert.deepEqual(edited.ingredients.map(i => i.name), ['Garlic', 'Chicken thighs'], 'a sent list replaces the old one');
+  assert.equal((await call('get', '/dishes'))[0].id, adobo.id, 'favorites come first');
+
+  assert.deepEqual(await call('post', `/dishes/${adobo.id}/to-groceries`, { servings: 8 }), { added: 2, merged: 0 });
+  assert.equal((await onList('Chicken thighs')).quantity, 2, '1 kg for 4 servings is 2 kg for 8');
+  assert.equal((await onList('Chicken thighs')).aisle, 'meat');
+  assert.deepEqual(await call('post', `/dishes/${adobo.id}/to-groceries`, {}), { added: 0, merged: 2 });
+  assert.equal((await onList('Chicken thighs')).quantity, 3, 'an open item is topped up, not repeated');
+  assert.deepEqual(await call('post', `/dishes/${takeout.id}/to-groceries`, {}), { added: 0, merged: 0 });
+
+  const pinch = await call('post', '/dishes', {
+    name: 'Big batch', servings: 100, ingredients: [{ name: 'Pepper', quantity: 0.25, unit: 'tsp' }],
+  }, 201);
+  await call('post', `/dishes/${pinch.id}/to-groceries`, { servings: 1 });
+  assert.equal((await onList('Pepper')).quantity, 0.01, 'a scaled amount that rounds to zero keeps the smallest amount');
+
+  // ── Meal plan ────────────────────────────────────────────────────
+  const later = dayAfter(3);
+  const dinner = await call('post', '/meals', { date: today, slot: 'dinner', dish_id: adobo.id }, 201);
+  assert.deepEqual([dinner.title, dinner.dish_kind, dinner.date], ['Chicken adobo', 'cook', today]);
+  await call('post', '/meals', { date: later, slot: 'dinner', dish_id: adobo.id }, 201);
+  const lunch = await call('post', '/meals', { date: today, slot: 'lunch', title: 'Leftovers' }, 201);
+  assert.equal(lunch.dish_id, null);
+  await call('post', '/meals', { date: today, slot: 'breakfast' }, 400);
+  await call('post', '/meals', { date: today, slot: 'brunch', title: 'x' }, 400);
+  await call('post', '/meals', { date: today, slot: 'breakfast', dish_id: 99999999 }, 404);
+
+  const plan = await call('get', `/meals?from=${today}&to=${later}`);
+  assert.deepEqual(plan.map(m => `${m.date} ${m.slot}`), [`${today} lunch`, `${today} dinner`, `${later} dinner`]);
+  await call('get', `/meals?from=${later}&to=${today}`, undefined, 400);
+  await call('get', `/meals?from=${today}&to=${dayAfter(63)}`, undefined, 400);
+  await call('get', '/meals', undefined, 400);
+
+  const moved = await call('put', `/meals/${lunch.id}`, { slot: 'breakfast', date: dayAfter(1) });
+  assert.deepEqual([moved.slot, moved.date, moved.title], ['breakfast', dayAfter(1), 'Leftovers']);
+  const swapped = await call('put', `/meals/${lunch.id}`, { dish_id: takeout.id });
+  assert.deepEqual([swapped.title, swapped.dish_kind], ['Takeout', 'order']);
+  const backToText = await call('put', `/meals/${lunch.id}`, { title: 'Sandwiches' });
+  assert.deepEqual([backToText.title, backToText.dish_id], ['Sandwiches', null]);
+  await call('put', `/meals/${lunch.id}`, { dish_id: null }, 400);
+  await call('put', `/meals/${lunch.id}`, { dish_id: 99999999 }, 404);
+
+  await call('put', `/dishes/${adobo.id}`, { name: 'Adobo' });
+  assert.equal((await call('get', `/meals?from=${today}&to=${today}`)).find(m => m.id === dinner.id).title, 'Adobo',
+    'a renamed dish shows its new name in the plan');
+
+  // Adobo is planned twice in the range, so its ingredients count twice
+  assert.deepEqual(await call('post', '/meals/shopping-list', { from: today, to: later }), { added: 0, merged: 2 });
+  assert.equal((await onList('Chicken thighs')).quantity, 5);
+  assert.equal((await onList('Garlic')).quantity, 5);
+
+  // Two adds that overlap must not both insert the same new item. Forced
+  // deterministically: the first transaction stays open while the second starts.
+  const first = await pool.connect();
+  const second = await pool.connect();
+  try {
+    await first.query('BEGIN');
+    await second.query('BEGIN');
+    await addToGroceryList(first, userId, [{ name: 'Nutmeg', quantity: 1, unit: 'pcs' }]);
+    let secondDone = false;
+    const secondAdd = addToGroceryList(second, userId, [{ name: 'Nutmeg', quantity: 2, unit: 'pcs' }])
+      .then(result => { secondDone = true; return result; });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(secondDone, false, 'the second add waits for the first to finish');
+    await first.query('COMMIT');
+    assert.deepEqual(await secondAdd, { added: 0, merged: 1 });
+    await second.query('COMMIT');
+  } finally {
+    first.release();
+    second.release();
+  }
+  const nutmeg = (await call('get', '/groceries')).data.filter(i => i.name === 'Nutmeg');
+  assert.equal(nutmeg.length, 1, 'overlapping adds merge into one line');
+  assert.equal(nutmeg[0].quantity, 3);
+  assert.deepEqual(await call('post', '/meals/shopping-list', { from: dayAfter(30), to: dayAfter(31) }), { added: 0, merged: 0 });
+
+  await call('delete', `/dishes/${adobo.id}`);
+  const kept = (await call('get', `/meals?from=${today}&to=${today}`)).find(m => m.id === dinner.id);
+  assert.ok(kept, 'deleting a dish keeps the meals planned with it');
+  assert.deepEqual([kept.dish_id, kept.dish_kind], [null, null]);
+  assert.ok(kept.title.length > 0);
+  await call('delete', `/meals/${dinner.id}`);
+  await call('delete', `/meals/${dinner.id}`, undefined, 404);
+
+  return {
+    groceryId: (await onList('Pepper')).id,
+    taskId: urgent.id,
+    dishId: takeout.id,
+    mealId: lunch.id,
+  };
+}
 
 async function main() {
   await initializeDatabase();
@@ -127,6 +350,8 @@ async function main() {
   assert.doesNotMatch(context, /Could not fetch/);
   assert.match(context, /set aside in savings and investments: ₱10,000/);
 
+  const home = await homeModules({ call, userId: registration.body.user.id, category, expenses });
+
   // Another account sees none of it and cannot change it
   const otherName = `${name}_b`;
   const other = await request(app)
@@ -149,6 +374,32 @@ async function main() {
   assert.equal((await asOther('post', `/savings/${goal.id}/contribute`, { amount: 5 })).status, 404);
   assert.equal((await asOther('delete', `/debts/${debt.id}`)).status, 404);
   assert.equal((await asOther('delete', `/bills/${bill.id}`)).status, 404);
+
+  // …including the home modules
+  assert.equal((await asOther('get', '/groceries')).body.data.length, 0);
+  assert.equal((await asOther('get', '/groceries/suggestions')).body.length, 0);
+  assert.equal((await asOther('get', '/tasks')).body.length, 0);
+  assert.equal((await asOther('get', '/tasks?scope=done')).body.length, 0);
+  assert.equal((await asOther('get', '/dishes')).body.length, 0);
+  assert.equal((await asOther('get', `/meals?from=${today}&to=${dayAfter(7)}`)).body.length, 0);
+  assert.equal((await asOther('put', `/groceries/${home.groceryId}`, { is_checked: true })).status, 404);
+  assert.equal((await asOther('delete', `/groceries/${home.groceryId}`)).status, 404);
+  assert.equal((await asOther('post', '/groceries/finish', { log_expense: true })).status, 400);
+  assert.equal((await asOther('put', `/tasks/${home.taskId}`, { status: 'done' })).status, 404);
+  assert.equal((await asOther('delete', `/tasks/${home.taskId}`)).status, 404);
+  assert.equal((await asOther('post', '/tasks', { title: 'x', parent_id: home.taskId })).status, 400);
+  assert.equal((await asOther('put', `/dishes/${home.dishId}`, { name: 'Mine' })).status, 404);
+  assert.equal((await asOther('delete', `/dishes/${home.dishId}`)).status, 404);
+  assert.equal((await asOther('post', `/dishes/${home.dishId}/to-groceries`, {})).status, 404);
+  assert.equal((await asOther('post', '/meals', { date: today, slot: 'lunch', dish_id: home.dishId })).status, 404);
+  assert.equal((await asOther('put', `/meals/${home.mealId}`, { slot: 'dinner' })).status, 404);
+  assert.equal((await asOther('delete', `/meals/${home.mealId}`)).status, 404);
+  assert.deepEqual((await asOther('post', '/meals/shopping-list', { from: today, to: dayAfter(7) })).body, { added: 0, merged: 0 });
+  // …and nothing of the first account changed
+  assert.equal((await call('get', '/groceries')).data.find(i => i.id === home.groceryId).is_checked, false);
+  assert.ok((await call('get', '/tasks')).some(t => t.id === home.taskId));
+  assert.equal((await call('get', '/dishes')).find(d => d.id === home.dishId).name, 'Takeout');
+
   await pool.query('DELETE FROM users WHERE id = $1', [other.body.user.id]);
 
   // Chat history returns the newest messages
@@ -165,6 +416,16 @@ async function main() {
   assert.match((await call('post', '/advisor/chat', { message: 'hello' })).content, /not configured/);
 
   await pool.query('DELETE FROM users WHERE id = $1', [registration.body.user.id]);
+  const leftovers = await pool.query(
+    `SELECT (SELECT COUNT(*) FROM grocery_items WHERE user_id = $1)
+          + (SELECT COUNT(*) FROM tasks WHERE user_id = $1)
+          + (SELECT COUNT(*) FROM dishes WHERE user_id = $1)
+          + (SELECT COUNT(*) FROM meal_plan_entries WHERE user_id = $1) AS n,
+            (SELECT COUNT(*) FROM dish_ingredients i WHERE NOT EXISTS (SELECT 1 FROM dishes d WHERE d.id = i.dish_id)) AS orphans`,
+    [registration.body.user.id],
+  );
+  assert.equal(Number(leftovers.rows[0].n), 0, 'deleting an account deletes its home data');
+  assert.equal(Number(leftovers.rows[0].orphans), 0, 'ingredients go with their dish');
   console.log('✅ Database smoke test passed');
 }
 

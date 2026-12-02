@@ -7,7 +7,7 @@
 
 import { getDemoData, saveDemoData } from './mock-store.js';
 import { findBestResponse } from './financial-literacy.js';
-import { mockHomeApi } from './mock-home.js';
+import { moduleMockApi } from '../modules/registry-api.js';
 import { parseDate, todayString, addDays } from '../utils/date.js';
 import { calculatePayoff } from '../utils/payoff.js';
 import { calculateHealth, HEALTH_WINDOW_DAYS } from '../utils/health.js';
@@ -706,6 +706,6 @@ export const mockApi = {
     return { item: withCategory(item), transaction };
   },
 
-  // Groceries, tasks, cookbook and meal plan
-  ...mockHomeApi,
+  // Feature modules: groceries, tasks, cookbook and meal plan
+  ...moduleMockApi,
 };

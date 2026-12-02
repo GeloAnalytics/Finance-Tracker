@@ -38,3 +38,18 @@ export function getDemoData(): DemoData {
 export function saveDemoData(): void {
   if (cache) persist(cache);
 }
+
+/**
+ * A feature module's slice of the demo data. `seed` runs the first time the
+ * module is used, so modules never need to know about each other's seed data
+ * and an older saved demo gains a new module's data on its next visit.
+ */
+export function demoSection<T>(name: string, seed: () => T): T {
+  const data = getDemoData();
+  data.sections ??= {};
+  if (!(name in data.sections)) {
+    data.sections[name] = seed();
+    saveDemoData();
+  }
+  return data.sections[name] as T;
+}

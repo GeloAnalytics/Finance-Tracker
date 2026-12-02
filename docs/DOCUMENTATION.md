@@ -44,18 +44,21 @@ client/
   src/ts/
     main.ts                bootstrap, navigation, toasts
     router.ts              hash router
-    api.ts / auth.ts       fetch wrapper and session
+    api.ts / http.ts       API calls and the shared fetch wrapper
+    auth.ts                session
     config.ts              API address and cookie-vs-token choice
     platform.ts            Android back button and file saving
     update-notice.ts       Android "update available" card
-    views/                 one module per page
+    views/                 one module per finance page
+    modules/               feature modules: groceries, tasks, cookbook, meals
     utils/                 DOM-free logic (dates, CSV, payoff, calculator)
     demo/                  in-browser mock of the API
 
 server/src/
   app.ts                   Express app (proxy trust, CORS, headers, routes)
   index.ts                 database init + listen
-  routes/ controllers/     REST endpoints, parameterized SQL
+  routes/ controllers/     finance REST endpoints, parameterized SQL
+  modules/                 feature modules: groceries, tasks, cookbook, meals
   middleware/              auth, rate limiting, validation
   services/                payoff simulator, advisor
   utils/dates.ts           the user's "today"
@@ -64,6 +67,8 @@ server/src/
 server/migrations/         node-pg-migrate
 api/index.ts               Vercel Function wrapping the Express app
 ```
+
+OneHarbor is a modular monolith. The home features live in `modules/` folders whose only public surface is their `index.ts`, enforced by lint. See [ARCHITECTURE.md](ARCHITECTURE.md) for the rules, how to add a module, and how it scales.
 
 ---
 
@@ -77,8 +82,8 @@ api/index.ts               Vercel Function wrapping the Express app
 - **Dashboard** — available balance, money set aside, month totals, health score, upcoming bills, recent activity, spending by category, 6-month trend. Expenses filed under a savings category (Savings, Emergency Fund, Investments) are money set aside: they lower the available balance but are not counted as spending.
 - **Health score (0–100)** — over the last 90 days: savings rate (40 points, full at 20%), monthly debt payments against income (30, none at 40%), overdue bills (15) and months of spending covered by money kept (15, full at 3). A debt with no minimum payment counts 5% of its balance a month. With no income in the period there is no score.
 - **Advisor** — Gemini chat with the user's figures as context. History shows the newest 50 messages. Limited to 20 messages per account per 10 minutes.
-- **Groceries** — a checklist grouped by aisle (the aisle is guessed from the name), with quantity, unit and an estimated price per line, and running totals. "Buy again" chips come from past trips. **Finish shopping** removes the checked items and can record one Groceries expense, in the same database transaction.
-- **Tasks** — four priorities (urgent, high, medium, low), due dates, and an optional "in progress" status. A task can have steps (subtasks, one level) with a progress bar; finishing a task finishes its steps. Views: Today (due today or overdue), Upcoming, All open, Done.
+- **Groceries** — a checklist grouped by aisle (the aisle is guessed from the name), with quantity, unit and an estimated price per line, and running totals. A quantity is 0.01 to 100,000; a scaled recipe amount below 0.01 becomes 0.01. "Buy again" chips come from past trips, kept for 180 days. **Finish shopping** removes the checked items and can record one Groceries expense, in the same database transaction.
+- **Tasks** — four priorities (urgent, high, medium, low), due dates, and an optional "in progress" status. A task can have steps (subtasks, one level) with a progress bar. Finishing a task finishes its steps; reopening a step, or adding one, reopens a finished task. Views: Today (due today or overdue), Upcoming, All open, Done.
 - **Cookbook** — dishes you cook or order, each with meal types, servings, prep time, ingredients (quantity, unit, name), instructions and a favorite flag. Search covers dish names and ingredients. "Add to groceries" scales the ingredients to the servings asked for.
 - **Meal plan** — breakfast, lunch, dinner and snack for each day of a week (Monday first). A meal is a cookbook dish or free text. **Shopping list** adds the ingredients of every planned dish in a date range to the grocery list; a dish planned twice counts twice, and matching items are topped up instead of repeated.
 - **Demo mode** — every feature on sample data in the browser, with no server calls.
@@ -132,7 +137,7 @@ Add a migration for every change and mirror it in `init.ts`; CI runs both agains
 
 ## 7. API Reference
 
-All routes are under `/api` and need a session, except `/api/auth/*` and `/api/health`.
+All routes are under `/api` and need a session, except `/api/auth/*` and `/api/health`. In the home-module routes, an `:id` that is not a whole number from 1 to 2147483647 is a 400.
 
 | Area | Routes |
 |---|---|
@@ -155,10 +160,13 @@ All routes are under `/api` and need a session, except `/api/auth/*` and `/api/h
 
 ## 8. Testing & CI
 
-- `server/tests/` — API behavior with the database faked, including regression tests for the dates, payoff, payment, proxy and bootstrap fixes.
-- `server/scripts/smoke-db.cjs` — end-to-end flows on a real PostgreSQL database.
+- `server/tests/` — API behavior with the database faked, including regression tests for the dates, payoff, payment, proxy and bootstrap fixes, and every home-module route (`home.test.ts`).
+- `server/scripts/smoke-db.cjs` — end-to-end flows on a real PostgreSQL database, including every home-module route, awkward text in array parameters, a forced overlap of two grocery merges, account isolation, and that deleting an account removes its data.
 - `client/src/ts/**/*.test.ts` — router, calculator, savings math, sanitizer, dates, CSV, payoff, session transport and query strings.
+- `client/src/ts/modules/` — demo-mode behavior across modules, a parity test that runs the server's grocery merge and the demo copy on the same input, and page tests for Groceries, Tasks, Cookbook and Meal plan that render in happy-dom and click through them.
 - `.github/workflows/ci.yml` — server, client and database jobs on Node 24.
 - `.github/workflows/android.yml` — builds the APK on demand, and publishes it on `v*` tags.
 
-The views have no automated tests.
+The finance pages have no page tests yet.
+
+To run the database test locally, point it at a throwaway database whose name ends in `_smoke`: `DB_NAME=oneharbor_smoke npm run build && npm run migrate:up && npm run test:db` in `server/`. Starting from an empty database without `migrate:up` tests the `init.ts` path instead.
