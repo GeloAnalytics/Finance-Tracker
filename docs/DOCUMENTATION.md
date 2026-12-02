@@ -4,7 +4,7 @@ OneHarbor is a multi-user personal finance tracker with an AI financial advisor,
 
 - Currency: Philippine Peso (₱)
 - Architecture: TypeScript SPA (client) + Express REST API (server) + PostgreSQL
-- Clients: web, and an Android app built from the same SPA with Capacitor
+- Clients: web, and an Android app (a Capacitor shell that opens the live site, so deploys reach it without a new APK)
 - Auth model: accounts with per-user data isolation and an administrator role
 
 Setup, deployment and APK instructions are in the [README](../README.md).
@@ -125,7 +125,7 @@ Add a migration for every change and mirror it in `init.ts`; CI runs both agains
 - Zod validates write endpoints; SQL is parameterized.
 - Every query on user data is filtered by the signed-in account; a request without one fails (`utils/user.ts`).
 - User and model text is escaped or sanitized before it reaches `innerHTML`.
-- CORS allows the configured origins, the deployment's Vercel hostnames and the Android app's `https://localhost`. State-changing requests from other origins are refused.
+- CORS allows the configured origins, the deployment's Vercel hostnames and the Android app's `https://localhost` (used only by an app built with `ANDROID_BUNDLED=1`; the default app is same-origin). State-changing requests from other origins are refused.
 - The web app is served with a Content-Security-Policy (`vercel.json`, `render.yaml`).
 - Rate limits: login 20 and registration 10 per address per 15 minutes; advisor per account. Counters are in memory, so each server instance counts separately.
 - Behind a proxy, `TRUST_PROXY` sets the hop count (default 1 on Vercel and Render).

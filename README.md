@@ -61,7 +61,7 @@ cd server && npm run build && DB_NAME=financewise_smoke npm run test:db
 
 ## Android app (APK)
 
-The app bundles the web client and talks to your deployed server, so **deploy first**.
+The app is a thin shell that opens your deployed website (the address in `VITE_API_ORIGIN`), so **deploy first**. Every deploy reaches the phone the next time the app opens; you do not rebuild the APK for it. It needs an internet connection; offline it shows a "You're offline" page with a Try again button. To build an app that carries its own copy of the pages and works offline instead, set `ANDROID_BUNDLED=1` when building.
 
 ### Build it on GitHub
 
@@ -94,6 +94,8 @@ The signed APK is attached to the release, and this link always gives the newest
 Android asks users to allow installs from their browser the first time. Publishing on Google Play is a separate process and needs an app bundle (`./gradlew bundleRelease`).
 
 ### Update notices
+
+Page and feature changes arrive on their own, because the app opens the live site. The notice below is for the app shell itself (new permissions, plugins, icon, or a change to the app's settings), which only a new APK can change.
 
 When the app opens, or returns to the front after an hour, it asks GitHub for the latest release. If that release has a higher version than the installed app, a card appears with an **Update** button that opens the APK download in the phone's browser.
 

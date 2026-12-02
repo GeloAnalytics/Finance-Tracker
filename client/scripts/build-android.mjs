@@ -1,6 +1,9 @@
 // Builds the web client for the Android app and copies it into android/.
 //   VITE_API_ORIGIN=https://your-app.vercel.app npm run build:android
+// By default the app opens the live website at that address (see
+// capacitor.config.ts); ANDROID_BUNDLED=1 builds one that carries its own pages.
 import { execSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 
 const origin = (process.env.VITE_API_ORIGIN || '').trim();
 
@@ -13,5 +16,12 @@ if (!/^https:\/\/[^/]+/i.test(origin)) {
 }
 
 execSync('npm run build', { stdio: 'inherit' });
+
+// The page shown when the live site cannot be reached; it links back to the site.
+const site = origin.replace(/\/+$/, '').replace(/\/api$/i, '');
+const offline = readFileSync('android-offline/offline.html', 'utf8').replaceAll('__SERVER_URL__', site);
+writeFileSync('dist/offline.html', offline);
+
 execSync('npx cap sync android', { stdio: 'inherit' });
-console.log(`Android project updated. API server: ${origin}`);
+const mode = process.env.ANDROID_BUNDLED === '1' ? 'bundled pages' : `opens ${site}`;
+console.log(`Android project updated (${mode}). API server: ${origin}`);

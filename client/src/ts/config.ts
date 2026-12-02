@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 import { isNativeApp } from './platform.js';
 
+const isLocalHost = (hostname: string) => /^(localhost|127\.0\.0\.1)$/.test(hostname);
+
 /**
  * Resolve the API endpoint used by both auth and the data client.
  *
@@ -14,15 +16,18 @@ export function getApiBase(): string {
   ).trim();
 
   if (!configured) {
-    // The Android app is also served from "localhost", but nothing listens there.
-    // `npm run build:android` refuses to build without a server URL.
-    if (isNativeApp()) return 'https://server-not-configured.invalid/api';
+    if (isNativeApp()) {
+      // The app opens the live website, which is its own server: use /api.
+      if (typeof window !== 'undefined' && !isLocalHost(window.location.hostname)) return '/api';
+      // An app carrying its own pages is served from "localhost", where nothing
+      // listens. `npm run build:android` refuses to build without a server URL.
+      return 'https://server-not-configured.invalid/api';
+    }
 
     // Local preview/static servers do not have Vite's /api proxy. Point local
     // browsers directly at the API so `npm run preview` and Live Server work
     // the same way as `npm run dev`; deployed builds use same-origin /api.
-    const isLocalBrowser = typeof window !== 'undefined'
-      && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname);
+    const isLocalBrowser = typeof window !== 'undefined' && isLocalHost(window.location.hostname);
     return isLocalBrowser ? 'http://localhost:3001/api' : '/api';
   }
   if (configured.startsWith('/')) {
