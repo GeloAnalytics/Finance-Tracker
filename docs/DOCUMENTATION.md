@@ -127,7 +127,10 @@ Add a migration for every change and mirror it in `init.ts`; CI runs both agains
 - User and model text is escaped or sanitized before it reaches `innerHTML`.
 - CORS allows the configured origins, the deployment's Vercel hostnames and the Android app's `https://localhost` (used only by an app built with `ANDROID_BUNDLED=1`; the default app is same-origin). State-changing requests from other origins are refused.
 - The web app is served with a Content-Security-Policy (`vercel.json`, `render.yaml`).
-- Rate limits: login 20 and registration 10 per address per 15 minutes; advisor per account. Counters are in memory, so each server instance counts separately.
+- Rate limits: login 20 and registration 10 per address per 15 minutes; advisor 20 per account per 10 minutes. Counters are kept in the database (`rate_limits`), so all server instances share them; if the database is unreachable, each instance counts in memory.
+- Login is also capped at 30 attempts per account per 15 minutes from any number of addresses, so spreading guesses across addresses does not help. Its owner can be held up by someone guessing at it, for at most 15 minutes after the guessing stops.
+- Sessions are HS256 tokens valid for 7 days, each with its own id. Logging out records that id in `revoked_tokens`, so the token is refused everywhere, including copies; other sessions of the same account stay signed in.
+- The session cookie is `SameSite=Lax` where the web app and API share an origin (Vercel) and `None` otherwise; `COOKIE_SAMESITE` overrides it.
 - Behind a proxy, `TRUST_PROXY` sets the hop count (default 1 on Vercel and Render).
 - Database TLS certificates are verified only when `DB_CA_CERT` or `DB_SSL_REJECT_UNAUTHORIZED=true` is set; the server logs a warning otherwise.
 - The advisor sends the question, recent chat and a financial summary to Google Gemini. The chat screen says so.

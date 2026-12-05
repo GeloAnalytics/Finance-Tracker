@@ -49,6 +49,7 @@ cd server && npm run build && DB_NAME=financewise_smoke npm run test:db
 | `ADMIN_EMAIL`, `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH` | optional | Developer account, created on first start |
 | `GEMINI_API_KEY` | optional | Enables the advisor. `GEMINI_MODEL` overrides the default `gemini-3.6-flash` |
 | `CLIENT_ORIGIN` | custom domain | Extra origins allowed to call the API |
+| `COOKIE_SAMESITE` | rarely | `lax` (default on Vercel), `strict` or `none` (default on other production hosts, where the web app and API are on different sites) |
 
 3. Deploy. The database tables are created and upgraded on the first request.
 4. Check `https://<your-app>/api/health` reports `"connected": true`.

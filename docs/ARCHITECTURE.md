@@ -62,7 +62,7 @@ client/src/ts/
 - Sending ingredients to the grocery list takes at most four statements however many there are (a lock, one read, one bulk update, one bulk insert), so a week's shopping list is one short transaction, not hundreds of round trips. The lock is per account (`pg_advisory_xact_lock`), so two overlapping adds cannot create the same line twice and different accounts never wait on each other.
 
 **Known limits to watch**
-- Rate-limit counters are in memory, so each instance counts separately. Move them to a shared store (for example Redis) before running many instances.
+- Rate-limit counters are in the `rate_limits` table, so every instance shares them, at the cost of one extra statement per login, registration or advisor message. If the database cannot be reached, each instance counts in memory until it can.
 - The database pool is capped at 5 connections per instance. With many instances, put a pooler (such as PgBouncer or the host's pooler) in front of PostgreSQL.
 - Lists that return everything for one user (grocery list, open tasks) have no paging. They are small per person; add paging if a single account ever holds thousands.
 

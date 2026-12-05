@@ -22,6 +22,14 @@ dotenv.config();
 
 export const app = express();
 
+// Don't advertise the framework (and its version range) to scanners.
+app.disable('x-powered-by');
+
+// Anyone who learns or guesses the secret can sign in as any account.
+if (process.env.NODE_ENV === 'production' && (process.env.JWT_SECRET?.length ?? 0) < 32) {
+  console.warn('⚠️  JWT_SECRET is shorter than 32 characters. Use a long random value: openssl rand -hex 32');
+}
+
 // Behind a hosting proxy req.ip is the proxy unless Express is told to read
 // X-Forwarded-For; without this every visitor shares one rate-limit bucket.
 // TRUST_PROXY is the number of proxy hops (or any Express "trust proxy" value).

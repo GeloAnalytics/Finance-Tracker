@@ -10,7 +10,7 @@ if (process.env.DATABASE_URL || !/_smoke$/.test(process.env.DB_NAME || '')) {
   process.exit(1);
 }
 process.env.NODE_ENV = 'production';
-process.env.JWT_SECRET = 'smoke-test-secret';
+process.env.JWT_SECRET = 'smoke-test-secret-0123456789abcdef0123456789';
 process.env.GEMINI_API_KEY = 'your_gemini_api_key_here'; // never call Gemini
 delete process.env.ADMIN_EMAIL;
 delete process.env.ADMIN_PASSWORD_HASH;
@@ -247,9 +247,31 @@ async function homeModules({ call, userId, category, expenses }) {
   };
 }
 
+// The counters live in the database, so separate stores (as separate server
+// instances would have) share one count, and an ended window starts again.
+async function rateLimits() {
+  const { createPostgresStore } = require('../dist/middleware/rate-limit');
+  const unreachable = { hit: async () => { throw new Error('fell back to memory'); } };
+  const a = createPostgresStore(unreachable);
+  const b = createPostgresStore(unreachable);
+  assert.equal((await a.hit('smoke:shared', 60000)).count, 1);
+  assert.equal((await b.hit('smoke:shared', 60000)).count, 2, 'instances share one counter');
+  const hits = await Promise.all(Array.from({ length: 10 }, () => a.hit('smoke:shared', 60000)));
+  assert.deepEqual(hits.map(h => h.count).sort((x, y) => x - y), [3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 'concurrent hits each count once');
+  const { resetAt } = await a.hit('smoke:short', 1);
+  assert.ok(Math.abs(resetAt - Date.now()) < 60000, 'reset time is in epoch milliseconds');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal((await a.hit('smoke:short', 1)).count, 1, 'an ended window starts again');
+  await pool.query("DELETE FROM rate_limits WHERE key LIKE 'smoke:%'");
+}
+
 async function main() {
   await initializeDatabase();
   await initializeDatabase(); // must be safe to repeat
+
+  // Counters persist in the database, so a rerun would inherit the last run's.
+  await pool.query('DELETE FROM rate_limits');
+  await rateLimits();
 
   const name = `smoke_${Date.now()}`;
   const registration = await request(app)
@@ -263,6 +285,16 @@ async function main() {
     assert.equal(res.status, status, `${method.toUpperCase()} ${path}: ${res.status} ${JSON.stringify(res.body)}`);
     return res.body;
   };
+
+  // Logging out ends that session everywhere, and only that session.
+  const second = await request(app).post('/api/auth/login').send({ identifier: name, password: 'SmokeTest123!' });
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  const secondAuth = { Authorization: `Bearer ${second.body.token}` };
+  assert.equal((await request(app).get('/api/transactions').set(secondAuth)).status, 200);
+  assert.equal((await request(app).post('/api/auth/logout').set(secondAuth)).status, 200);
+  assert.equal((await request(app).get('/api/transactions').set(secondAuth)).status, 401, 'a logged-out token is refused');
+  assert.equal((await request(app).get('/api/auth/me').set(secondAuth)).body.authenticated, false);
+  await call('get', '/transactions'); // the first session is untouched
 
   const categories = await call('get', '/categories');
   const category = label => {

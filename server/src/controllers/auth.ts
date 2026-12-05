@@ -2,19 +2,45 @@ import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import pool from '../db/connection';
-import { AUTH_COOKIE_NAME, extractToken } from '../middleware/auth';
+import { randomUUID } from 'node:crypto';
+import { AUTH_COOKIE_NAME, JWT_ALGORITHM, SESSION_USER_SQL, extractToken, verifySession } from '../middleware/auth';
 
 const TOKEN_TTL = '7d';
 const COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
+type SameSite = 'strict' | 'lax' | 'none';
+
+/**
+ * Lax keeps the cookie off requests started by other sites. A deployment whose
+ * web app and API are on different sites (Render's two services) needs None,
+ * or the browser never sends it; on Vercel they share one origin.
+ * COOKIE_SAMESITE overrides the choice.
+ */
+function sameSite(): SameSite {
+  const configured = process.env.COOKIE_SAMESITE?.trim().toLowerCase();
+  if (configured === 'strict' || configured === 'lax' || configured === 'none') return configured;
+  const crossSite = process.env.NODE_ENV === 'production' && !process.env.VERCEL;
+  return crossSite ? 'none' : 'lax';
+}
+
 function cookieOptions() {
-  const isProduction = process.env.NODE_ENV === 'production';
+  const site = sameSite();
   return {
     httpOnly: true,
-    secure: isProduction,
-    sameSite: (isProduction ? 'none' : 'lax') as 'none' | 'lax',
+    // Browsers refuse SameSite=None without Secure.
+    secure: process.env.NODE_ENV === 'production' || site === 'none',
+    sameSite: site,
     maxAge: COOKIE_MAX_AGE,
   };
+}
+
+/** Signs a new session. Its id lets logout end this session alone. */
+function issueSession(user: { id: number; username: string; email: string; role?: string }, secret: string): string {
+  return jwt.sign(
+    { sub: user.id, username: user.username, email: user.email, role: user.role || 'user' },
+    secret,
+    { algorithm: JWT_ALGORITHM, expiresIn: TOKEN_TTL, jwtid: randomUUID() }
+  );
 }
 export async function register(req: Request, res: Response) {
   const secret = process.env.JWT_SECRET;
@@ -75,11 +101,7 @@ export async function register(req: Request, res: Response) {
     if (!user) {
       return res.status(500).json({ error: 'Registration failed' });
     }
-    const token = jwt.sign(
-      { sub: user.id, username: user.username, email: user.email, role: user.role || 'user' },
-      secret,
-      { expiresIn: TOKEN_TTL }
-    );
+    const token = issueSession(user, secret);
 
     res.cookie(AUTH_COOKIE_NAME, token, cookieOptions());
     return res.status(201).json({
@@ -145,11 +167,7 @@ export async function login(req: Request, res: Response) {
     return res.status(401).json({ error: 'Invalid email/username or password' });
   }
 
-  const token = jwt.sign(
-    { sub: user.id, username: user.username, email: user.email, role: user.role || 'user' },
-    secret,
-    { expiresIn: TOKEN_TTL }
-  );
+  const token = issueSession(user, secret);
 
   res.cookie(AUTH_COOKIE_NAME, token, cookieOptions());
   return res.json({
@@ -159,8 +177,36 @@ export async function login(req: Request, res: Response) {
   });
 }
 
-export function logout(_req: Request, res: Response) {
+// Clearing the cookie is not enough: a copy of the token (the app's bearer
+// token, or a stolen one) would work until it expires. Record the session id
+// so every later request with it is refused.
+export async function logout(req: Request, res: Response) {
   res.clearCookie(AUTH_COOKIE_NAME, { ...cookieOptions(), maxAge: undefined });
+
+  const secret = process.env.JWT_SECRET;
+  const token = extractToken(req);
+  let payload: ReturnType<typeof verifySession> | null = null;
+  if (secret && token) {
+    try {
+      payload = verifySession(token, secret);
+    } catch {
+      // Expired or invalid: there is no live session to end.
+    }
+  }
+
+  if (payload?.jti && payload.exp) {
+    try {
+      await pool.query(
+        'INSERT INTO revoked_tokens (jti, expires_at) VALUES ($1, TO_TIMESTAMP($2)) ON CONFLICT (jti) DO NOTHING',
+        [payload.jti, payload.exp]
+      );
+      // Rows only matter until the token would have expired anyway.
+      pool.query('DELETE FROM revoked_tokens WHERE expires_at < NOW()').catch(() => {});
+    } catch (err: any) {
+      console.error('Could not record logout:', err.message);
+      return res.status(503).json({ error: 'Logged out on this device, but the session could not be ended everywhere. Try again.' });
+    }
+  }
   res.json({ ok: true });
 }
 
@@ -169,7 +215,7 @@ export async function me(req: Request, res: Response) {
   const token = extractToken(req);
   if (!secret || !token) return res.json({ authenticated: false });
   try {
-    const payload = jwt.verify(token, secret) as any;
+    const payload = verifySession(token, secret);
     const userId = Number(payload.sub);
     if (process.env.NODE_ENV === 'test' && userId === 1) {
       return res.json({
@@ -178,8 +224,9 @@ export async function me(req: Request, res: Response) {
       });
     }
     try {
-      const userResult = await pool.query('SELECT id, username, email, role, is_active FROM users WHERE id = $1', [userId]);
-      if (userResult?.rows?.length > 0 && userResult.rows[0].id && userResult.rows[0].is_active !== false) {
+      const userResult = await pool.query(SESSION_USER_SQL, [userId, payload.jti ?? null]);
+      const row = userResult?.rows?.[0];
+      if (row?.id && row.is_active !== false && !row.revoked) {
         const user = userResult.rows[0];
         return res.json({
           authenticated: true,
