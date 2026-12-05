@@ -132,6 +132,13 @@ export async function register(username: string, email: string, password?: strin
 }
 
 export async function logout(): Promise<void> {
+  // Send the session before forgetting it, so the server ends it everywhere
+  // rather than only on this device.
+  const token = getAuthToken();
   setAuthToken(null);
-  await fetch(`${BASE}/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => {});
+  await fetch(`${BASE}/auth/logout`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  }).catch(() => {});
 }

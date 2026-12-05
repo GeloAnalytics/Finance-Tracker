@@ -13,6 +13,43 @@ export function registerRoute(name: string, render: RenderFunction) {
   routes[name] = render;
 }
 
+const pageLoaders: (() => Promise<unknown>)[] = [];
+const RELOAD_KEY = 'oneharbor_reloaded_for_update';
+
+/**
+ * A page whose code downloads the first time it opens. After a deploy, a tab
+ * that was already open asks for files that no longer exist; it reloads once
+ * to pick up the new version instead of showing a broken page.
+ */
+export function lazyPage(load: () => Promise<RenderFunction>): RenderFunction {
+  pageLoaders.push(load);
+  return async () => {
+    let render: RenderFunction;
+    try {
+      render = await load();
+      sessionStorage.removeItem(RELOAD_KEY);
+    } catch (error) {
+      if (!sessionStorage.getItem(RELOAD_KEY)) {
+        sessionStorage.setItem(RELOAD_KEY, '1');
+        window.location.reload();
+      }
+      throw error;
+    }
+    await render();
+  };
+}
+
+/**
+ * Once the first page is showing, fetch the others while the browser is idle,
+ * so moving between pages stays instant.
+ */
+export function prefetchPages(): void {
+  const whenIdle = window.requestIdleCallback ?? ((run: () => void) => setTimeout(run, 2000));
+  whenIdle(() => {
+    for (const load of pageLoaders) load().catch(() => {});
+  });
+}
+
 export function navigateTo(page: string) {
   window.location.hash = page;
 }
@@ -62,6 +99,9 @@ export function initRouter() {
             // render fails. Keep the error visible for debugging while the
             // transition cleanup below restores the container state.
             console.error(`Failed to render route: ${page}`, error);
+            if (thisTransition === transitionId && getHashPage() === page) {
+              container.innerHTML = '<div class="empty-state">This page could not load. Check your connection and try again.</div>';
+            }
           } finally {
             // Only the active transition may reveal the container. An older
             // async render must never overwrite a newer page's transition.

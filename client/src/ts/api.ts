@@ -28,7 +28,6 @@ import type {
   UpdateBillDTO,
 } from './types';
 import { isDemoMode } from './demo/demo-state.js';
-import { mockApi } from './demo/mock-api.js';
 import { request, query } from './http.js';
 import { moduleLiveApi } from './modules/registry-api.js';
 
@@ -97,8 +96,16 @@ const liveApi = {
 // isDemoMode() is checked per-call (via this Proxy) rather than once at
 // module load, since the flag flips at runtime when "Try Live Demo" is
 // clicked — long after this module has already been imported and evaluated.
-export const api = new Proxy({} as typeof liveApi, {
-  get(_target, prop: keyof typeof liveApi) {
-    return isDemoMode() ? mockApi[prop] : liveApi[prop];
+// The mock is only downloaded once the demo is actually used, so signed-in
+// users never load it. Every method returns a promise either way.
+type Api = typeof liveApi;
+let demoModule: Promise<typeof import('./demo/mock-api.js')> | null = null;
+const loadDemo = () => (demoModule ??= import('./demo/mock-api.js'));
+
+export const api = new Proxy({} as Api, {
+  get(_target, prop: keyof Api) {
+    if (!isDemoMode()) return liveApi[prop];
+    return (...args: unknown[]) =>
+      loadDemo().then(({ mockApi }) => (mockApi[prop] as (...a: unknown[]) => Promise<unknown>)(...args));
   },
 });

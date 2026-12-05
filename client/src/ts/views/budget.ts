@@ -183,7 +183,7 @@ export const renderBudget = async () => {
             <div class="meter-head">
               <div>
                 <div class="row-title">${escapeHtml(b.category_icon ?? '')} ${escapeHtml(b.category_name)} ${over ? '<span class="badge badge-negative">Over budget</span>' : ''}</div>
-                <div class="row-meta">${groupLabel}</div>
+                <div class="row-meta">${escapeHtml(groupLabel)}</div>
               </div>
               <div class="row-end">
                 <span class="amount ${over ? 'negative' : ''}">${fmt(spent)} <span class="muted">of ${fmt(b.amount)}</span></span>

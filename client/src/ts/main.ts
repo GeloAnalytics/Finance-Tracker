@@ -1,13 +1,6 @@
 import '@fontsource-variable/bricolage-grotesque';
 import '@fontsource-variable/plus-jakarta-sans';
-import { initRouter, registerRoute } from './router.js';
-import { renderDashboard } from './views/dashboard.js';
-import { renderTransactions } from './views/transactions.js';
-import { renderBudget } from './views/budget.js';
-import { renderDebts } from './views/debts.js';
-import { renderSavings } from './views/savings.js';
-import { renderAdvisor } from './views/advisor.js';
-import { renderBills } from './views/bills.js';
+import { initRouter, lazyPage, prefetchPages, registerRoute } from './router.js';
 import { MODULE_ROUTES } from './modules/registry-routes.js';
 import { renderLoginScreen } from './views/login.js';
 import { renderLandingScreen } from './views/landing.js';
@@ -35,17 +28,19 @@ export const showToast = (message: string, type: 'success' | 'error' | 'info' = 
   setTimeout(() => toast.remove(), type === 'error' ? 5000 : 3500);
 };
 
-// Register Routes
-registerRoute('dashboard', renderDashboard);
-registerRoute('transactions', renderTransactions);
-registerRoute('budget', renderBudget);
-registerRoute('debts', renderDebts);
-registerRoute('savings', renderSavings);
-registerRoute('advisor', renderAdvisor);
-registerRoute('bills', renderBills);
-for (const { route, render } of MODULE_ROUTES) registerRoute(route, render);
+// Register Routes. Each page's code (and libraries such as the chart on the
+// dashboard) downloads the first time the page opens, not with the first screen.
+registerRoute('dashboard', lazyPage(() => import('./views/dashboard.js').then((m) => m.renderDashboard)));
+registerRoute('transactions', lazyPage(() => import('./views/transactions.js').then((m) => m.renderTransactions)));
+registerRoute('budget', lazyPage(() => import('./views/budget.js').then((m) => m.renderBudget)));
+registerRoute('debts', lazyPage(() => import('./views/debts.js').then((m) => m.renderDebts)));
+registerRoute('savings', lazyPage(() => import('./views/savings.js').then((m) => m.renderSavings)));
+registerRoute('advisor', lazyPage(() => import('./views/advisor.js').then((m) => m.renderAdvisor)));
+registerRoute('bills', lazyPage(() => import('./views/bills.js').then((m) => m.renderBills)));
+registerRoute('account', lazyPage(() => import('./views/account.js').then((m) => m.renderAccount)));
+for (const { route, load } of MODULE_ROUTES) registerRoute(route, lazyPage(load));
 
-const MORE_PAGES = ['bills', 'debts', 'savings', 'advisor', ...MODULE_ROUTES.map((m) => m.route)];
+const MORE_PAGES = ['bills', 'debts', 'savings', 'advisor', 'account', ...MODULE_ROUTES.map((m) => m.route)];
 
 // The bottom tab bar's "More" sheet.
 const setupMoreSheet = () => {
@@ -123,6 +118,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     setupLogout(demo, user);
     initCalculator();
     initRouter();
+    prefetchPages();
     if (demo) injectDemoBanner();
   };
 

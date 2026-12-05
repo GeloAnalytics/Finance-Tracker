@@ -15,12 +15,21 @@ import { requireAuth } from './middleware/auth';
 import billRoutes from './routes/bills';
 import { mountModules } from './modules';
 import adminRoutes from './routes/admin';
+import accountRoutes from './routes/account';
 import { requireAdmin } from './middleware/auth';
 import { initializeDatabase } from './db/init';
 
 dotenv.config();
 
 export const app = express();
+
+// Don't advertise the framework (and its version range) to scanners.
+app.disable('x-powered-by');
+
+// Anyone who learns or guesses the secret can sign in as any account.
+if (process.env.NODE_ENV === 'production' && (process.env.JWT_SECRET?.length ?? 0) < 32) {
+  console.warn('⚠️  JWT_SECRET is shorter than 32 characters. Use a long random value: openssl rand -hex 32');
+}
 
 // Behind a hosting proxy req.ip is the proxy unless Express is told to read
 // X-Forwarded-For; without this every visitor shares one rate-limit bucket.
@@ -145,6 +154,7 @@ app.use('/api/categories', requireAuth, (req, res) => {
   import('./controllers/dashboard').then(m => m.getCategories(req, res));
 });
 app.use('/api/advisor', requireAuth, advisorRoutes);
+app.use('/api/account', requireAuth, accountRoutes);
 app.use('/api/admin', requireAuth, requireAdmin, adminRoutes);
 
 // Health check — includes DB connectivity diagnostic

@@ -10,7 +10,7 @@ if (process.env.DATABASE_URL || !/_smoke$/.test(process.env.DB_NAME || '')) {
   process.exit(1);
 }
 process.env.NODE_ENV = 'production';
-process.env.JWT_SECRET = 'smoke-test-secret';
+process.env.JWT_SECRET = 'smoke-test-secret-0123456789abcdef0123456789';
 process.env.GEMINI_API_KEY = 'your_gemini_api_key_here'; // never call Gemini
 delete process.env.ADMIN_EMAIL;
 delete process.env.ADMIN_PASSWORD_HASH;
@@ -247,9 +247,93 @@ async function homeModules({ call, userId, category, expenses }) {
   };
 }
 
+// The counters live in the database, so separate stores (as separate server
+// instances would have) share one count, and an ended window starts again.
+async function rateLimits() {
+  const { createPostgresStore } = require('../dist/middleware/rate-limit');
+  const unreachable = { hit: async () => { throw new Error('fell back to memory'); } };
+  const a = createPostgresStore(unreachable);
+  const b = createPostgresStore(unreachable);
+  assert.equal((await a.hit('smoke:shared', 60000)).count, 1);
+  assert.equal((await b.hit('smoke:shared', 60000)).count, 2, 'instances share one counter');
+  const hits = await Promise.all(Array.from({ length: 10 }, () => a.hit('smoke:shared', 60000)));
+  assert.deepEqual(hits.map(h => h.count).sort((x, y) => x - y), [3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 'concurrent hits each count once');
+  const { resetAt } = await a.hit('smoke:short', 1);
+  assert.ok(Math.abs(resetAt - Date.now()) < 60000, 'reset time is in epoch milliseconds');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal((await a.hit('smoke:short', 1)).count, 1, 'an ended window starts again');
+  await pool.query("DELETE FROM rate_limits WHERE key LIKE 'smoke:%'");
+}
+
+// Export, change password, sign out everywhere, and delete the account, the
+// way the Account page does. Ends with the account deleted.
+async function accountSettings({ name, call, userId, firstSession }) {
+  const login = async password => request(app).post('/api/auth/login').send({ identifier: name, password });
+  const asSession = token => ({ Authorization: `Bearer ${token}`, 'X-Client-Date': today });
+
+  // The export holds every table's rows, and never the password hash.
+  const exported = await call('get', '/account/export');
+  assert.equal(exported.format, 'oneharbor-export');
+  assert.equal(exported.account.username, name);
+  assert.ok(exported.transactions.length > 0 && exported.dishes.length > 0 && exported.dish_ingredients.length > 0, 'export has the data');
+  assert.ok(!JSON.stringify(exported).includes('password_hash'), 'export leaves out the password hash');
+
+  // Changing the password ends every older session and keeps this one.
+  const other = (await login('SmokeTest123!')).body.token;
+  await new Promise(resolve => setTimeout(resolve, 1100)); // a session issued in an earlier second
+  const changed = await request(app).post('/api/account/password').set(firstSession)
+    .send({ current_password: 'SmokeTest123!', new_password: 'NewSmoke456!' });
+  assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  assert.equal((await request(app).get('/api/transactions').set(asSession(other))).status, 401, 'older session ended');
+  assert.equal((await request(app).get('/api/transactions').set(firstSession)).status, 401, 'the token used to change it was replaced');
+  const current = asSession(changed.body.token);
+  assert.equal((await request(app).get('/api/transactions').set(current)).status, 200, 'the new session works');
+  assert.equal((await login('SmokeTest123!')).status, 401, 'old password refused');
+  assert.equal((await login('NewSmoke456!')).status, 200, 'new password works');
+  const wrong = await request(app).post('/api/account/password').set(current)
+    .send({ current_password: 'nope', new_password: 'Another789!' });
+  assert.equal(wrong.status, 400, 'a wrong current password does not end the session');
+
+  // Signing out everywhere ends every session, including the one that asked.
+  const phone = (await login('NewSmoke456!')).body.token;
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.equal((await request(app).post('/api/account/logout-all').set(current)).status, 200);
+  assert.equal((await request(app).get('/api/transactions').set(current)).status, 401);
+  assert.equal((await request(app).get('/api/transactions').set(asSession(phone))).status, 401);
+  const fresh = asSession((await login('NewSmoke456!')).body.token);
+  assert.equal((await request(app).get('/api/transactions').set(fresh)).status, 200, 'signing in again works');
+
+  // An administrator looked at this account once. Deleting it keeps that record.
+  const admin = await pool.query(
+    "INSERT INTO users (username, email, password_hash, role) VALUES ($1, $2, 'x', 'admin') RETURNING id",
+    [`${name}_admin`, `${name}_admin@example.com`],
+  );
+  const adminId = admin.rows[0].id;
+  const audit = await pool.query(
+    "INSERT INTO admin_access_log (admin_user_id, target_user_id, action) VALUES ($1, $2, 'view_overview') RETURNING id",
+    [adminId, userId],
+  );
+
+  assert.equal((await request(app).delete('/api/account').set(fresh).send({ password: 'wrong' })).status, 400);
+  assert.equal((await request(app).delete('/api/account').set(fresh).send({ password: 'NewSmoke456!' })).status, 200);
+  assert.equal((await pool.query('SELECT 1 FROM users WHERE id = $1', [userId])).rows.length, 0, 'account deleted');
+  assert.equal((await pool.query('SELECT COUNT(*) FROM transactions WHERE user_id = $1', [userId])).rows[0].count, '0');
+  assert.equal((await request(app).get('/api/transactions').set(fresh)).status, 401, 'a deleted account has no sessions');
+  assert.equal((await login('NewSmoke456!')).status, 401);
+  const kept = await pool.query('SELECT target_user_id FROM admin_access_log WHERE id = $1', [audit.rows[0].id]);
+  assert.deepEqual(kept.rows, [{ target_user_id: null }], 'the audit record stays, unlinked');
+
+  await pool.query('DELETE FROM admin_access_log WHERE admin_user_id = $1', [adminId]);
+  await pool.query('DELETE FROM users WHERE id = $1', [adminId]);
+}
+
 async function main() {
   await initializeDatabase();
   await initializeDatabase(); // must be safe to repeat
+
+  // Counters persist in the database, so a rerun would inherit the last run's.
+  await pool.query('DELETE FROM rate_limits');
+  await rateLimits();
 
   const name = `smoke_${Date.now()}`;
   const registration = await request(app)
@@ -263,6 +347,16 @@ async function main() {
     assert.equal(res.status, status, `${method.toUpperCase()} ${path}: ${res.status} ${JSON.stringify(res.body)}`);
     return res.body;
   };
+
+  // Logging out ends that session everywhere, and only that session.
+  const second = await request(app).post('/api/auth/login').send({ identifier: name, password: 'SmokeTest123!' });
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  const secondAuth = { Authorization: `Bearer ${second.body.token}` };
+  assert.equal((await request(app).get('/api/transactions').set(secondAuth)).status, 200);
+  assert.equal((await request(app).post('/api/auth/logout').set(secondAuth)).status, 200);
+  assert.equal((await request(app).get('/api/transactions').set(secondAuth)).status, 401, 'a logged-out token is refused');
+  assert.equal((await request(app).get('/api/auth/me').set(secondAuth)).body.authenticated, false);
+  await call('get', '/transactions'); // the first session is untouched
 
   const categories = await call('get', '/categories');
   const category = label => {
@@ -415,7 +509,7 @@ async function main() {
   assert.equal(history[49].content, 'message 59');
   assert.match((await call('post', '/advisor/chat', { message: 'hello' })).content, /not configured/);
 
-  await pool.query('DELETE FROM users WHERE id = $1', [registration.body.user.id]);
+  await accountSettings({ name, call, userId: registration.body.user.id, firstSession: headers });
   const leftovers = await pool.query(
     `SELECT (SELECT COUNT(*) FROM grocery_items WHERE user_id = $1)
           + (SELECT COUNT(*) FROM tasks WHERE user_id = $1)

@@ -86,14 +86,15 @@ OneHarbor is a modular monolith. The home features live in `modules/` folders wh
 - **Tasks** — four priorities (urgent, high, medium, low), due dates, and an optional "in progress" status. A task can have steps (subtasks, one level) with a progress bar. Finishing a task finishes its steps; reopening a step, or adding one, reopens a finished task. Views: Today (due today or overdue), Upcoming, All open, Done.
 - **Cookbook** — dishes you cook or order, each with meal types, servings, prep time, ingredients (quantity, unit, name), instructions and a favorite flag. Search covers dish names and ingredients. "Add to groceries" scales the ingredients to the servings asked for.
 - **Meal plan** — breakfast, lunch, dinner and snack for each day of a week (Monday first). A meal is a cookbook dish or free text. **Shopping list** adds the ingredients of every planned dish in a date range to the grocery list; a dish planned twice counts twice, and matching items are topped up instead of repeated.
-- **Demo mode** — every feature on sample data in the browser, with no server calls.
+- **Account** — change the password (signs out every other device), download everything in the account as one JSON file, sign out everywhere, and delete the account with its data (password and the word DELETE required; administrator accounts cannot be deleted here). Not available in demo mode.
+- **Demo mode** — every feature on sample data in the browser, with no server calls. Its code downloads only when the demo is opened.
 - **Update notice (Android)** — compares the installed version with the latest GitHub release and links to its APK. See the [README](../README.md#update-notices).
 
 ---
 
 ## 4. Database
 
-Tables: `users`, `categories`, `transactions`, `budgets`, `debts`, `savings_goals`, `bills_and_items`, `user_budget_allocations`, `chat_messages`, `admin_access_log`, and for the home modules `grocery_items`, `tasks`, `dishes`, `dish_ingredients`, `meal_plan_entries`. User data carries `user_id` with `ON DELETE CASCADE` (ingredients follow their dish). `bills_and_items.paid_transaction_id` links a completed item to its expense. Finished grocery items keep `archived_at` so they can be suggested again. A planned meal keeps its `title` if its dish is deleted. Home-module data is private to each account; sharing it between people is not built.
+Tables: `users`, `categories`, `transactions`, `budgets`, `debts`, `savings_goals`, `bills_and_items`, `user_budget_allocations`, `chat_messages`, `admin_access_log`, `rate_limits`, `revoked_tokens`, and for the home modules `grocery_items`, `tasks`, `dishes`, `dish_ingredients`, `meal_plan_entries`. User data carries `user_id` with `ON DELETE CASCADE` (ingredients follow their dish), so deleting a user deletes their data. `admin_access_log.target_user_id` becomes NULL instead, so the record of an administrator's access outlives the account. `bills_and_items.paid_transaction_id` links a completed item to its expense. Finished grocery items keep `archived_at` so they can be suggested again. A planned meal keeps its `title` if its dish is deleted. Home-module data is private to each account; sharing it between people is not built.
 
 The schema is applied two ways, which must be kept in step:
 
@@ -116,7 +117,8 @@ Add a migration for every change and mirror it in `init.ts`; CI runs both agains
 - Every protected request re-checks that the account exists and is active.
 - The password-only "owner" sign-in exists only in local development.
 - `ADMIN_EMAIL` + `ADMIN_PASSWORD_HASH` create the developer account. Their email and username cannot be registered by others, and an existing non-admin account is never promoted automatically (use `npm run promote-user`).
-- Logout clears the client's copy; tokens are not revoked server-side before they expire.
+- Each token has an id (`jti`). Logout records it in `revoked_tokens`, so that token is refused everywhere before it expires.
+- Changing the password, or **Sign out everywhere**, sets `users.sessions_valid_after`; tokens issued before it are refused. Changing the password issues the current device a new token.
 
 ---
 
@@ -127,7 +129,10 @@ Add a migration for every change and mirror it in `init.ts`; CI runs both agains
 - User and model text is escaped or sanitized before it reaches `innerHTML`.
 - CORS allows the configured origins, the deployment's Vercel hostnames and the Android app's `https://localhost` (used only by an app built with `ANDROID_BUNDLED=1`; the default app is same-origin). State-changing requests from other origins are refused.
 - The web app is served with a Content-Security-Policy (`vercel.json`, `render.yaml`).
-- Rate limits: login 20 and registration 10 per address per 15 minutes; advisor per account. Counters are in memory, so each server instance counts separately.
+- Rate limits: login 20 and registration 10 per address per 15 minutes; advisor 20 per account per 10 minutes. Counters are kept in the database (`rate_limits`), so all server instances share them; if the database is unreachable, each instance counts in memory.
+- Login is also capped at 30 attempts per account per 15 minutes from any number of addresses, so spreading guesses across addresses does not help. Its owner can be held up by someone guessing at it, for at most 15 minutes after the guessing stops.
+- Sessions are HS256 tokens valid for 7 days, each with its own id. Logging out records that id in `revoked_tokens`, so the token is refused everywhere, including copies; other sessions of the same account stay signed in.
+- The session cookie is `SameSite=Lax` where the web app and API share an origin (Vercel) and `None` otherwise; `COOKIE_SAMESITE` overrides it.
 - Behind a proxy, `TRUST_PROXY` sets the hop count (default 1 on Vercel and Render).
 - Database TLS certificates are verified only when `DB_CA_CERT` or `DB_SSL_REJECT_UNAUTHORIZED=true` is set; the server logs a warning otherwise.
 - The advisor sends the question, recent chat and a financial summary to Google Gemini. The chat screen says so.
@@ -153,6 +158,7 @@ All routes are under `/api` and need a session, except `/api/auth/*` and `/api/h
 | Meals | `GET /meals?from=&to=` (62 days at most), `POST`, `PUT /:id`, `DELETE /:id`, `POST /meals/shopping-list` (`from`, `to`) |
 | Dashboard | `GET /dashboard/summary`, `GET /categories?type=` |
 | Advisor | `POST /advisor/chat`, `GET`/`DELETE /advisor/history` |
+| Account | `GET /account/export`, `POST /account/password` (`current_password`, `new_password`), `POST /account/logout-all`, `DELETE /account` (`password`). Password checks are limited to 10 per account per 15 minutes |
 | Admin | `GET /admin/users`, `GET /admin/users/:id/overview` (logged, read-only) |
 | Health | `GET /health` |
 
