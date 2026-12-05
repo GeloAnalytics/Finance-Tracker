@@ -265,6 +265,68 @@ async function rateLimits() {
   await pool.query("DELETE FROM rate_limits WHERE key LIKE 'smoke:%'");
 }
 
+// Export, change password, sign out everywhere, and delete the account, the
+// way the Account page does. Ends with the account deleted.
+async function accountSettings({ name, call, userId, firstSession }) {
+  const login = async password => request(app).post('/api/auth/login').send({ identifier: name, password });
+  const asSession = token => ({ Authorization: `Bearer ${token}`, 'X-Client-Date': today });
+
+  // The export holds every table's rows, and never the password hash.
+  const exported = await call('get', '/account/export');
+  assert.equal(exported.format, 'oneharbor-export');
+  assert.equal(exported.account.username, name);
+  assert.ok(exported.transactions.length > 0 && exported.dishes.length > 0 && exported.dish_ingredients.length > 0, 'export has the data');
+  assert.ok(!JSON.stringify(exported).includes('password_hash'), 'export leaves out the password hash');
+
+  // Changing the password ends every older session and keeps this one.
+  const other = (await login('SmokeTest123!')).body.token;
+  await new Promise(resolve => setTimeout(resolve, 1100)); // a session issued in an earlier second
+  const changed = await request(app).post('/api/account/password').set(firstSession)
+    .send({ current_password: 'SmokeTest123!', new_password: 'NewSmoke456!' });
+  assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  assert.equal((await request(app).get('/api/transactions').set(asSession(other))).status, 401, 'older session ended');
+  assert.equal((await request(app).get('/api/transactions').set(firstSession)).status, 401, 'the token used to change it was replaced');
+  const current = asSession(changed.body.token);
+  assert.equal((await request(app).get('/api/transactions').set(current)).status, 200, 'the new session works');
+  assert.equal((await login('SmokeTest123!')).status, 401, 'old password refused');
+  assert.equal((await login('NewSmoke456!')).status, 200, 'new password works');
+  const wrong = await request(app).post('/api/account/password').set(current)
+    .send({ current_password: 'nope', new_password: 'Another789!' });
+  assert.equal(wrong.status, 400, 'a wrong current password does not end the session');
+
+  // Signing out everywhere ends every session, including the one that asked.
+  const phone = (await login('NewSmoke456!')).body.token;
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  assert.equal((await request(app).post('/api/account/logout-all').set(current)).status, 200);
+  assert.equal((await request(app).get('/api/transactions').set(current)).status, 401);
+  assert.equal((await request(app).get('/api/transactions').set(asSession(phone))).status, 401);
+  const fresh = asSession((await login('NewSmoke456!')).body.token);
+  assert.equal((await request(app).get('/api/transactions').set(fresh)).status, 200, 'signing in again works');
+
+  // An administrator looked at this account once. Deleting it keeps that record.
+  const admin = await pool.query(
+    "INSERT INTO users (username, email, password_hash, role) VALUES ($1, $2, 'x', 'admin') RETURNING id",
+    [`${name}_admin`, `${name}_admin@example.com`],
+  );
+  const adminId = admin.rows[0].id;
+  const audit = await pool.query(
+    "INSERT INTO admin_access_log (admin_user_id, target_user_id, action) VALUES ($1, $2, 'view_overview') RETURNING id",
+    [adminId, userId],
+  );
+
+  assert.equal((await request(app).delete('/api/account').set(fresh).send({ password: 'wrong' })).status, 400);
+  assert.equal((await request(app).delete('/api/account').set(fresh).send({ password: 'NewSmoke456!' })).status, 200);
+  assert.equal((await pool.query('SELECT 1 FROM users WHERE id = $1', [userId])).rows.length, 0, 'account deleted');
+  assert.equal((await pool.query('SELECT COUNT(*) FROM transactions WHERE user_id = $1', [userId])).rows[0].count, '0');
+  assert.equal((await request(app).get('/api/transactions').set(fresh)).status, 401, 'a deleted account has no sessions');
+  assert.equal((await login('NewSmoke456!')).status, 401);
+  const kept = await pool.query('SELECT target_user_id FROM admin_access_log WHERE id = $1', [audit.rows[0].id]);
+  assert.deepEqual(kept.rows, [{ target_user_id: null }], 'the audit record stays, unlinked');
+
+  await pool.query('DELETE FROM admin_access_log WHERE admin_user_id = $1', [adminId]);
+  await pool.query('DELETE FROM users WHERE id = $1', [adminId]);
+}
+
 async function main() {
   await initializeDatabase();
   await initializeDatabase(); // must be safe to repeat
@@ -447,7 +509,7 @@ async function main() {
   assert.equal(history[49].content, 'message 59');
   assert.match((await call('post', '/advisor/chat', { message: 'hello' })).content, /not configured/);
 
-  await pool.query('DELETE FROM users WHERE id = $1', [registration.body.user.id]);
+  await accountSettings({ name, call, userId: registration.body.user.id, firstSession: headers });
   const leftovers = await pool.query(
     `SELECT (SELECT COUNT(*) FROM grocery_items WHERE user_id = $1)
           + (SELECT COUNT(*) FROM tasks WHERE user_id = $1)

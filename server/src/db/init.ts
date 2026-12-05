@@ -141,7 +141,7 @@ export async function initializeDatabase(): Promise<void> {
       CREATE TABLE IF NOT EXISTS admin_access_log (
           id BIGSERIAL PRIMARY KEY,
           admin_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-          target_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+          target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
           action VARCHAR(50) NOT NULL,
           ip_address INET,
           created_at TIMESTAMP NOT NULL DEFAULT NOW()
@@ -256,6 +256,22 @@ export async function initializeDatabase(): Promise<void> {
     // introduced. Production still applies the versioned migration first.
     await client.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'user'");
     await client.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE');
+
+    // Account settings (mirrors migrations/1786181568320): signing out
+    // everywhere, and deleting an account an administrator once viewed.
+    await client.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS sessions_valid_after TIMESTAMPTZ');
+    await client.query('ALTER TABLE admin_access_log ALTER COLUMN target_user_id DROP NOT NULL');
+    await client.query(`
+      DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM pg_constraint
+                    WHERE conname = 'admin_access_log_target_user_id_fkey' AND confdeltype <> 'n') THEN
+          ALTER TABLE admin_access_log DROP CONSTRAINT admin_access_log_target_user_id_fkey;
+          ALTER TABLE admin_access_log ADD CONSTRAINT admin_access_log_target_user_id_fkey
+            FOREIGN KEY (target_user_id) REFERENCES users(id) ON DELETE SET NULL;
+        END IF;
+      END $$;
+    `);
 
     // Keep the password-only owner shortcut usable for local development. It
     // still resolves to a real users row, so foreign keys and user isolation

@@ -27,11 +27,13 @@ import {
   Target,
   Trash2,
   TrendingUp,
+  UserRound,
   Wallet,
   X,
 } from 'lucide';
 
 const ICONS = {
+  account: UserRound,
   activity: ArrowLeftRight,
   add: Plus,
   advisor: MessageCircle,

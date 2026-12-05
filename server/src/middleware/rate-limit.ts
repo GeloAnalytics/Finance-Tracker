@@ -147,6 +147,16 @@ export const loginAccountRateLimit = createRateLimiter({
   },
 });
 
+// Changing the password and deleting the account both check the password, so
+// a stolen session must not be able to use them to guess it.
+export const accountPasswordRateLimit = createRateLimiter({
+  name: 'account-password',
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: 'Too many password attempts. Please wait 15 minutes and try again.',
+  key: req => (req.user ? `user:${req.user.id}` : ''),
+});
+
 // Each chat message costs a Gemini call, so cap it per account.
 export const advisorRateLimit = createRateLimiter({
   name: 'advisor',

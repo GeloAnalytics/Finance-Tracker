@@ -15,6 +15,7 @@ export interface SessionPayload {
   role?: string;
   /** Session id, recorded in revoked_tokens when the session is logged out. */
   jti?: string;
+  iat?: number;
   exp?: number;
 }
 
@@ -23,14 +24,23 @@ export function verifySession(token: string, secret: string): SessionPayload {
 }
 
 /**
- * Loads the account behind a session, with whether the session was logged out.
- * Tokens from before session ids existed have no jti and expire on their own.
+ * Loads the account behind a session, with whether the session has ended:
+ * logged out on its own ($2, its id), or issued before the account last signed
+ * out everywhere or changed its password ($3, when it was issued, in whole
+ * seconds as tokens record it). Tokens from before session ids existed have no
+ * jti and expire on their own.
  */
 export const SESSION_USER_SQL = `
   SELECT u.id, u.username, u.email, u.role, u.is_active,
-         EXISTS (SELECT 1 FROM revoked_tokens r WHERE r.jti = $2) AS revoked
+         (EXISTS (SELECT 1 FROM revoked_tokens r WHERE r.jti = $2)
+          OR COALESCE($3::bigint < EXTRACT(EPOCH FROM u.sessions_valid_after), FALSE)) AS revoked
     FROM users u
    WHERE u.id = $1`;
+
+/** Parameters for SESSION_USER_SQL. */
+export function sessionParams(userId: number, payload: SessionPayload): [number, string | null, number | null] {
+  return [userId, payload.jti ?? null, payload.iat ?? null];
+}
 
 export function extractToken(req: Request): string | undefined {
   const authHeader = req.headers.authorization;
@@ -80,7 +90,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
     // status. Re-check the account so disabling a user or changing their role
     // takes effect immediately. Unit tests intentionally run without a DB.
     if (process.env.NODE_ENV === 'test') return next();
-    pool.query(SESSION_USER_SQL, [req.user.id, payload.jti ?? null])
+    pool.query(SESSION_USER_SQL, sessionParams(req.user.id, payload))
       .then(result => {
         const user = result.rows[0];
         if (!user || user.is_active === false) {

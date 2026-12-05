@@ -67,7 +67,7 @@ describe('sessions', () => {
     const token = jwt.sign({ sub: 2 }, SECRET, { jwtid: 'session-3' });
     const res = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`);
     expect(res.body).toEqual({ authenticated: false });
-    expect(query.mock.calls[0][1]).toEqual([2, 'session-3']);
+    expect(query.mock.calls[0][1]).toEqual([2, 'session-3', (jwt.decode(token) as jwt.JwtPayload).iat]);
   });
 });
 

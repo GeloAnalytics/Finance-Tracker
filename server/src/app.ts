@@ -15,6 +15,7 @@ import { requireAuth } from './middleware/auth';
 import billRoutes from './routes/bills';
 import { mountModules } from './modules';
 import adminRoutes from './routes/admin';
+import accountRoutes from './routes/account';
 import { requireAdmin } from './middleware/auth';
 import { initializeDatabase } from './db/init';
 
@@ -153,6 +154,7 @@ app.use('/api/categories', requireAuth, (req, res) => {
   import('./controllers/dashboard').then(m => m.getCategories(req, res));
 });
 app.use('/api/advisor', requireAuth, advisorRoutes);
+app.use('/api/account', requireAuth, accountRoutes);
 app.use('/api/admin', requireAuth, requireAdmin, adminRoutes);
 
 // Health check — includes DB connectivity diagnostic

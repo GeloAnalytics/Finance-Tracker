@@ -48,7 +48,7 @@ client/src/ts/
 
 1. Server: create `server/src/modules/<name>/` with `routes`, `controller`, `schemas` and `index.ts`; add one line to `modules/index.ts`.
 2. Database: a migration in `server/migrations/`, mirrored in `db/init.ts`.
-3. Client: create `client/src/ts/modules/<name>/` with `view`, `api`, `mock`, `types` and `index.ts`; add one line each to `registry-api.ts` (live and mock) and `registry-routes.ts`.
+3. Client: create `client/src/ts/modules/<name>/` with `view`, `api`, `mock`, `types` and `index.ts`; add one line each to `registry-api.ts` (live and mock) and `registry-routes.ts` (a `load` that imports the view, so the page downloads only when first opened).
 4. Add the page link to the sidebar and the More sheet in `client/index.html`.
 5. Tests: server API tests with the database faked, its flows in `scripts/smoke-db.cjs` (real PostgreSQL, including a second account that must see none of it), a client test for any logic in `utils.ts`, and a page test in happy-dom (`view.test.ts`, using `client/src/ts/test/dom.ts`).
 
@@ -60,6 +60,8 @@ client/src/ts/
 - Per-user indexes on every new table; the grocery history index is partial so it stays small.
 - Finished grocery items are pruned after 180 days when a trip finishes, so history cannot grow without limit.
 - Sending ingredients to the grocery list takes at most four statements however many there are (a lock, one read, one bulk update, one bulk insert), so a week's shopping list is one short transaction, not hundreds of round trips. The lock is per account (`pg_advisory_xact_lock`), so two overlapping adds cannot create the same line twice and different accounts never wait on each other.
+
+- The first screen downloads only the shell, login and landing page (about 13 KB compressed). Each page, the dashboard's chart and the advisor's markdown renderer download when first opened, and the rest are fetched while the browser is idle. A tab left open across a deploy reloads once when a page's file has gone. Chart.js is imported per part (bar chart only), not through `chart.js/auto`.
 
 **Known limits to watch**
 - Rate-limit counters are in the `rate_limits` table, so every instance shares them, at the cost of one extra statement per login, registration or advisor message. If the database cannot be reached, each instance counts in memory until it can.

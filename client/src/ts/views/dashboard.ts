@@ -1,4 +1,8 @@
-import Chart from 'chart.js/auto';
+import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, Tooltip } from 'chart.js';
+
+// Only what the income/spending bar chart draws. 'chart.js/auto' would bundle
+// every chart type, scale and plugin.
+Chart.register(BarController, BarElement, CategoryScale, LinearScale, Legend, Tooltip);
 import { api } from '../api.js';
 import { escapeHtml } from '../utils/sanitize.js';
 import { formatDate, dueState } from '../utils/date.js';

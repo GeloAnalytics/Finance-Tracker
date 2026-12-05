@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import pool from '../db/connection';
 import { randomUUID } from 'node:crypto';
-import { AUTH_COOKIE_NAME, JWT_ALGORITHM, SESSION_USER_SQL, extractToken, verifySession } from '../middleware/auth';
+import { AUTH_COOKIE_NAME, JWT_ALGORITHM, SESSION_USER_SQL, extractToken, sessionParams, verifySession } from '../middleware/auth';
 
 const TOKEN_TTL = '7d';
 const COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
@@ -23,7 +23,7 @@ function sameSite(): SameSite {
   return crossSite ? 'none' : 'lax';
 }
 
-function cookieOptions() {
+export function cookieOptions() {
   const site = sameSite();
   return {
     httpOnly: true,
@@ -35,7 +35,7 @@ function cookieOptions() {
 }
 
 /** Signs a new session. Its id lets logout end this session alone. */
-function issueSession(user: { id: number; username: string; email: string; role?: string }, secret: string): string {
+export function issueSession(user: { id: number; username: string; email: string; role?: string }, secret: string): string {
   return jwt.sign(
     { sub: user.id, username: user.username, email: user.email, role: user.role || 'user' },
     secret,
@@ -224,7 +224,7 @@ export async function me(req: Request, res: Response) {
       });
     }
     try {
-      const userResult = await pool.query(SESSION_USER_SQL, [userId, payload.jti ?? null]);
+      const userResult = await pool.query(SESSION_USER_SQL, sessionParams(userId, payload));
       const row = userResult?.rows?.[0];
       if (row?.id && row.is_active !== false && !row.revoked) {
         const user = userResult.rows[0];
