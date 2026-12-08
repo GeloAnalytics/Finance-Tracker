@@ -56,10 +56,6 @@ cd server && npm run build && DB_NAME=financewise_smoke npm run test:db
 
 `ADMIN_EMAIL` never promotes an account that already exists. To promote one: `npm run promote-user -- you@example.com`.
 
-### Render (two services)
-
-`render.yaml` defines both services and runs migrations on build. After the first deploy, confirm that rate limiting sees real client addresses; set `TRUST_PROXY` to the number of proxy hops if it does not.
-
 ## Android app (APK)
 
 The app is a thin shell that opens your deployed website (the address in `VITE_API_ORIGIN`), so **deploy first**. Every deploy reaches the phone the next time the app opens; you do not rebuild the APK for it. It needs an internet connection; offline it shows a "You're offline" page with a Try again button. To build an app that carries its own copy of the pages and works offline instead, set `ANDROID_BUNDLED=1` when building.

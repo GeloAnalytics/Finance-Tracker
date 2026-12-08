@@ -34,15 +34,15 @@ if (process.env.NODE_ENV === 'production' && (process.env.JWT_SECRET?.length ?? 
 // Behind a hosting proxy req.ip is the proxy unless Express is told to read
 // X-Forwarded-For; without this every visitor shares one rate-limit bucket.
 // TRUST_PROXY is the number of proxy hops (or any Express "trust proxy" value).
-const trustProxy = process.env.TRUST_PROXY ?? (process.env.VERCEL || process.env.RENDER ? '1' : '');
+const trustProxy = process.env.TRUST_PROXY ?? (process.env.VERCEL ? '1' : '');
 if (trustProxy) {
   app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
 }
 
 // Vercel runs this Express app as a serverless function rather than through
 // src/index.ts. Initialize the schema once per warm function so a fresh
-// database is ready before the first request. Render still uses index.ts and
-// keeps its existing startup initialization path.
+// database is ready before the first request. Local runs use index.ts, which
+// initializes the database on startup.
 let vercelDatabaseReady: Promise<void> | null = null;
 const ensureVercelDatabase = (): Promise<void> => {
   if (!vercelDatabaseReady) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Thin wrapper around the node-pg-migrate CLI that derives a connection
-// string from either DATABASE_URL (production/Render) or the discrete
+// string from either DATABASE_URL (production) or the discrete
 // DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME vars (local dev), without
 // setting DATABASE_URL in process.env permanently — connection.ts uses
 // DATABASE_URL's presence to decide production vs local pool config, and

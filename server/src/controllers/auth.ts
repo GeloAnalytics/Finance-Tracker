@@ -12,7 +12,7 @@ type SameSite = 'strict' | 'lax' | 'none';
 
 /**
  * Lax keeps the cookie off requests started by other sites. A deployment whose
- * web app and API are on different sites (Render's two services) needs None,
+ * web app and API are on different sites (for example an Android app built with ANDROID_BUNDLED=1) needs None,
  * or the browser never sends it; on Vercel they share one origin.
  * COOKIE_SAMESITE overrides the choice.
  */
