@@ -1,5 +1,7 @@
 // OneHarbor — Shared TypeScript Interfaces (Client)
 
+import type { Insights } from './utils/insights.js';
+
 export interface Category {
   id: number;
   name: string;
@@ -73,6 +75,8 @@ export interface HealthFactor {
   points: number;
   max: number;
   detail: string;
+  /** What would earn full marks, when they have not been. */
+  next?: string;
 }
 
 /** A pay period: payday to the day before the next, or a calendar month. */
@@ -104,7 +108,12 @@ export interface DashboardData {
   upcoming_bills: { id: number; name: string; amount: number; due_date: string | null; category_name?: string; category_icon?: string }[];
   health_score: number | null;
   health_factors: HealthFactor[];
-  spending_by_category: { name: string; icon: string; amount: number; color: string }[];
+  /** How the current period is going. */
+  current: Insights['current'];
+  /** Where things stand over about three months. */
+  overall: Insights['overall'];
+  month_trend: Insights['months'];
+  spending_by_category: { name: string; icon: string; amount: number; color: string; previous: number | null }[];
   monthly_trend: { start: string; income: number; expenses: number; saved: number }[];
   recent_transactions: Transaction[];
   active_debts_total: number;

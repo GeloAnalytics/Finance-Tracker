@@ -1,10 +1,10 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
 import { getToday } from '../utils/dates';
-import { calculateHealth, HEALTH_WINDOW_DAYS } from '../services/health';
+import { buildInsights } from '../services/insights';
 import { userIdOf } from '../utils/user';
-import { loadPaydays, loadReserved } from '../services/reserved';
-import { periodIndex, periodNumber, periodStart } from '../services/budget-math';
+import { loadReserved, loadSchedule, LIMIT_DATE } from '../services/reserved';
+import { periodAt, periodIndex, periodNumber, periodStart } from '../services/budget-math';
 
 const CHART_COLORS = ['#7c5cfc','#34d399','#f59e0b','#ef4444','#3b82f6','#ec4899','#8b5cf6','#14b8a6','#f97316','#6366f1','#a855f7','#06b6d4'];
 
@@ -27,9 +27,10 @@ export async function getDashboardSummary(req: Request, res: Response) {
     const today = getToday(req);
     // The pay period today falls in; the calendar month when no paydays are set.
     // The `monthly_*` figures below cover it.
-    const paydays = await loadPaydays(userId);
-    const index = periodIndex(today, paydays);
-    const period = periodNumber(index, paydays);
+    const schedule = await loadSchedule(userId);
+    const { paydays, paidOn } = schedule;
+    const index = periodIndex(today, paydays, paidOn);
+    const period = periodNumber(index, paydays, paidOn);
 
     const allTime = toTotals((await pool.query(`
       SELECT ${KIND} AS kind, COALESCE(SUM(t.amount), 0) AS total
@@ -54,28 +55,16 @@ export async function getDashboardSummary(req: Request, res: Response) {
     `, [userId, today]);
     const budgetIncome = paydays.length ? thisMonth.income : parseFloat(rollingIncome.rows[0].total);
 
-    // Spending by category (this period)
-    const byCat = await pool.query(`
-      SELECT c.name, c.icon, COALESCE(SUM(t.amount), 0) as amount
-      FROM transactions t JOIN categories c ON t.category_id = c.id
-      WHERE t.type = 'expense' AND c.budget_group IS DISTINCT FROM 'savings'
-        AND t.date BETWEEN $1::date AND $2::date AND t.user_id = $3
-      GROUP BY c.name, c.icon ORDER BY amount DESC LIMIT 10
-    `, [period.start, period.end, userId]);
-    const spendingByCategory = byCat.rows.map((r: any, i: number) => ({
-      name: r.name, icon: r.icon, amount: parseFloat(r.amount), color: CHART_COLORS[i % CHART_COLORS.length],
-    }));
-
     // The last six periods.
     const trend = await pool.query(`
       SELECT TO_CHAR(t.date, 'YYYY-MM-DD') AS date, ${KIND} AS kind, COALESCE(SUM(t.amount), 0) AS total
       ${FROM_TRANSACTIONS}
       WHERE t.date >= $2::date AND t.user_id = $1
       GROUP BY 1, 2 ORDER BY 1
-    `, [userId, periodStart(index - 5, paydays)]);
+    `, [userId, periodStart(index - 5, paydays, paidOn)]);
     const trendMap: Record<string, { income: number; expenses: number; saved: number }> = {};
     trend.rows.forEach((r: any) => {
-      const start = periodStart(periodIndex(r.date, paydays), paydays);
+      const { start } = periodAt(r.date, paydays, paidOn);
       const bucket = trendMap[start] ?? (trendMap[start] = { income: 0, expenses: 0, saved: 0 });
       const total = parseFloat(r.total);
       if (r.kind === 'withdrawn') bucket.saved -= total;
@@ -125,22 +114,13 @@ export async function getDashboardSummary(req: Request, res: Response) {
       WHERE status = 'pending' AND item_type = 'bill' AND user_id = $1
     `, [userId, today]);
 
-    const recentWindow = await pool.query(`
-      SELECT
-        COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'income' AND c.budget_group IS DISTINCT FROM 'savings'), 0) AS income,
-        COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'expense' AND c.budget_group IS DISTINCT FROM 'savings'), 0) AS spending,
-        COALESCE($2::date - MIN(t.date) + 1, 0)::int AS span_days
-      ${FROM_TRANSACTIONS}
-      WHERE t.user_id = $1 AND t.date > $2::date - ${HEALTH_WINDOW_DAYS} AND t.date <= $2::date
-    `, [userId, today]);
-
     const goalsSaved = parseFloat(savingsTotal.rows[0].saved);
     // Money that was in the wallets before anything was recorded.
     const opening = Number((await pool.query(
       'SELECT COALESCE(SUM(opening_balance), 0) AS total FROM wallets WHERE user_id = $1', [userId])).rows[0].total);
     const saved = allTime.saved - allTime.withdrawn;
     const balance = opening + allTime.income - allTime.expense - saved;
-    const reserved = await loadReserved(userId, today, paydays);
+    const reserved = await loadReserved(userId, today, schedule);
     // Debts with a due day, and whether this month's payment is recorded.
     const dueDebts = await pool.query(
       `SELECT d.id, d.name, d.due_date AS due_day, d.minimum_payment,
@@ -150,19 +130,38 @@ export async function getDashboardSummary(req: Request, res: Response) {
         WHERE d.user_id = $1 AND d.is_active = true AND d.current_balance > 0 AND d.due_date IS NOT NULL`,
       [userId, today]
     );
-    const health = calculateHealth({
-      income: parseFloat(recentWindow.rows[0].income),
-      spending: parseFloat(recentWindow.rows[0].spending),
-      spanDays: Number(recentWindow.rows[0].span_days),
-      debtPayments: parseFloat(debtTotal.rows[0].monthly_payments),
-      overdueBills: pendingBillsTotal.rows[0].overdue,
+    // Everything the two Overview views are worked out from.
+    const moneyRows = await pool.query(`
+      SELECT TO_CHAR(t.date, 'YYYY-MM-DD') AS date, t.type, t.category_id, c.name, c.icon, c.budget_group,
+             (t.reserve_id IS NOT NULL) AS from_reserve, SUM(t.amount) AS amount
+      ${FROM_TRANSACTIONS} WHERE t.user_id = $1
+      GROUP BY 1, 2, 3, 4, 5, 6, 7
+    `, [userId]);
+    const limits = await pool.query(
+      `SELECT category_id, amount, rollover, TO_CHAR(${LIMIT_DATE}, 'YYYY-MM-DD') AS date FROM budgets
+        WHERE user_id = $1 ORDER BY ${LIMIT_DATE}`, [userId]);
+    const unpaid = await pool.query(
+      `SELECT amount, TO_CHAR(due_date, 'YYYY-MM-DD') AS due_date FROM bills_and_items
+        WHERE user_id = $1 AND status = 'pending' AND item_type = 'bill'`, [userId]);
+    const setAside = await pool.query('SELECT COALESCE(SUM(amount), 0) AS total FROM reserves WHERE user_id = $1', [userId]);
+    const insights = buildInsights({
+      today,
+      paydays,
+      paidOn,
+      rows: moneyRows.rows.map((r: any) => ({ ...r, amount: Number(r.amount) })),
+      limits: limits.rows.map((r: any) => ({ ...r, amount: Number(r.amount) })),
+      balance,
+      setAside: Number(setAside.rows[0]?.total ?? 0),
+      bills: unpaid.rows.map((r: any) => ({ ...r, amount: Number(r.amount) })),
+      debtPayments: parseFloat(debtTotal.rows[0]?.monthly_payments ?? 0),
+      totalDebt: parseFloat(debtTotal.rows[0]?.total ?? 0),
       // Goals may hold money from before tracking began; take the larger figure
       // so the same pesos are not counted twice.
-      cushion: Math.max(opening + allTime.income - allTime.expense, goalsSaved),
+      moneyKept: Math.max(opening + allTime.income - allTime.expense, goalsSaved),
     });
 
     res.json({
-      period: { ...period, next_payday: periodStart(index + 1, paydays), paydays },
+      period: { ...period, next_payday: periodStart(index + 1, paydays, paidOn), paydays },
       total_balance: balance,
       reserved,
       free_to_spend: Math.round((balance - reserved.total) * 100) / 100,
@@ -177,9 +176,12 @@ export async function getDashboardSummary(req: Request, res: Response) {
       pending_bills_total: parseFloat(pendingBillsTotal.rows[0].total),
       pending_bills_count: pendingBillsTotal.rows[0].count,
       upcoming_bills: pendingBills.rows.map((bill: any) => ({ ...bill, amount: parseFloat(bill.amount) })),
-      health_score: health.score,
-      health_factors: health.factors,
-      spending_by_category: spendingByCategory,
+      health_score: insights.health.score,
+      health_factors: insights.health.factors,
+      current: insights.current,
+      overall: insights.overall,
+      month_trend: insights.months,
+      spending_by_category: insights.current.categories.map((c, i) => ({ ...c, color: CHART_COLORS[i % CHART_COLORS.length] })),
       monthly_trend: monthlyTrend,
       recent_transactions: recent.rows,
       active_debts_total: parseFloat(debtTotal.rows[0].total),

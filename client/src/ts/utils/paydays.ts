@@ -30,7 +30,7 @@ export function openPaydayDialog(current: number[], onSaved: () => void): void {
       <p class="muted">Enter the days of the month you are paid. Income, spending and budget limits then run from one payday to the next.</p>
       ${dayInput('payday-first', 'First payday', current[0], 'For example 15')}
       ${dayInput('payday-second', 'Second payday (if paid twice a month)', current[1], 'For example 30')}
-      <p class="form-hint">For the end of the month enter 30: shorter months use their last day. Leave both empty to go by calendar months.</p>
+      <p class="form-hint">For the end of the month enter 30: shorter months use their last day. Paid early for a weekend or holiday? Record it under Salary on the day it arrives and the period starts then. Leave both empty to go by calendar months.</p>
       <div class="form-actions">
         <button type="button" class="btn btn-ghost" data-modal-close>Cancel</button>
         <button type="submit" class="btn btn-primary">Save paydays</button>

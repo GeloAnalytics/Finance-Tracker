@@ -38,6 +38,40 @@ export async function saveTextFile(filename: string, content: string, mimeType: 
   URL.revokeObjectURL(url);
 }
 
+const toBase64 = (blob: Blob) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(blob);
+});
+
+/** Saves any file: a download in the browser, the share sheet in the app. */
+export async function saveBlobFile(filename: string, blob: Blob): Promise<void> {
+  if (isNativeApp()) {
+    const [{ Filesystem, Directory }, { Share }] = await Promise.all([
+      import('@capacitor/filesystem'),
+      import('@capacitor/share'),
+    ]);
+    // With no encoding given, the data is read as base64.
+    const { uri } = await Filesystem.writeFile({ path: filename, data: await toBase64(blob), directory: Directory.Cache });
+    try {
+      await Share.share({ title: filename, files: [uri] });
+    } catch (err) {
+      if (!/cancel/i.test(String((err as Error)?.message))) throw err;
+    }
+    return;
+  }
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 // Closes whatever is layered over the page. Returns false if nothing was open.
 function closeTopLayer(): boolean {
   const overlays = [...document.querySelectorAll<HTMLElement>('.modal-overlay:not(.hidden)')];

@@ -108,7 +108,7 @@ export async function deleteCategory(req: Request, res: Response) {
       if ((await client.query(owned, [id, userId])).rows.length === 0) return 'missing';
       if (moveTo !== null) {
         if ((await client.query(owned, [moveTo, userId])).rows.length === 0) return 'bad-target';
-        for (const table of ['transactions', 'bills_and_items']) {
+        for (const table of ['transactions', 'bills_and_items', 'plan_items']) {
           await client.query(`UPDATE ${table} SET category_id = $1 WHERE category_id = $2 AND user_id = $3`, [moveTo, id, userId]);
         }
       }

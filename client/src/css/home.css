@@ -139,3 +139,43 @@
   .subtasks { padding-left: var(--space-lg); }
   .ingredient-row { grid-template-columns: 64px 76px minmax(0, 1fr) auto; }
 }
+
+/* ── Notes ────────────────────────────────────────── */
+.note-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--space-md); align-items: start; }
+.note-grid > .empty-state { grid-column: 1 / -1; }
+.note-card { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-md); cursor: pointer; }
+.note-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-xs); }
+.note-title { min-height: 40px; padding: 0; border: 0; background: none; font-weight: 700; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.note-pin[aria-pressed='true'] { background: var(--color-royal-wash); color: var(--color-royal); }
+.note-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; color: var(--color-ink-2); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-pictures { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
+.note-pictures:empty, .note-links:empty { display: none; }
+.note-picture { position: relative; width: 88px; height: 88px; margin: 0; padding: 0; border: var(--rule); border-radius: var(--radius-md); background: var(--color-paper); overflow: hidden; cursor: pointer; }
+.note-picture > button:not(.icon-btn) { width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
+.note-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.note-picture .icon-btn { position: absolute; top: 2px; right: 2px; width: 28px; height: 28px; background: var(--color-surface); }
+.note-chip { max-width: 100%; }
+.note-chip span { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.note-body { min-height: 160px; resize: vertical; }
+.note-links { display: flex; flex-direction: column; gap: var(--space-2xs); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.note-attach { align-self: flex-start; }
+.note-delete { margin-right: auto; color: var(--color-negative); }
+.note-full { display: block; max-width: 100%; max-height: 70vh; min-height: 120px; margin: 0 auto var(--space-md); }
+
+/* ── Budget planner ───────────────────────────────── */
+.plan-line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-sm); padding: var(--space-sm) 0; border-bottom: var(--rule); }
+.plan-line:last-child { border-bottom: 0; }
+.plan-main { min-width: 0; }
+.plan-line.excluded .row-title, .plan-line.excluded .amount { color: var(--color-ink-3); text-decoration: line-through; }
+.plan-warning { color: var(--color-warning); }
+.plan-add { margin-top: var(--space-md); }
+.plan-add .form-input[type='number'] { flex: 1 1 110px; }
+.plan-add .form-select { flex: 1 1 160px; }
+@media (max-width: 560px) {
+  .plan-line { grid-template-columns: minmax(0, 1fr) auto; }
+  /* Amount sits above the actions so the name keeps its width. */
+  .plan-main { grid-row: 1 / span 2; }
+  .plan-line > .amount { justify-self: end; }
+  .plan-line .row-end { grid-column: 2; }
+  .plan-add .add-name, .plan-add .form-input[type='number'], .plan-add .form-select { flex: 1 1 100%; }
+}

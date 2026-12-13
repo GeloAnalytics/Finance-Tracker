@@ -3,8 +3,8 @@ import pool from '../db/connection';
 import { getToday } from '../utils/dates';
 import { userIdOf } from '../utils/user';
 import { ensureUserCategories } from '../services/categories';
-import { loadCategoryStates, loadPaydays, LIMIT_DATE } from '../services/reserved';
-import { periodAt } from '../services/budget-math';
+import { loadCategoryStates, loadSchedule, LIMIT_DATE } from '../services/reserved';
+import { periodAt, periodIndex, periodNumber, scheduledPayday } from '../services/budget-math';
 
 export const ALLOWED_BUDGET_GROUPS = ['needs', 'wants', 'tithes', 'savings', 'debt_payments'] as const;
 
@@ -120,23 +120,27 @@ export async function updateAllocation(req: Request, res: Response) {
 
 /** The pay period around a date, today when none is given. */
 async function periodFor(req: Request, userId: number, date: unknown) {
-  const paydays = await loadPaydays(userId);
+  const schedule = await loadSchedule(userId);
+  const { paydays, paidOn } = schedule;
   const day = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date))
     ? date : getToday(req);
-  return { paydays, day, period: periodAt(day, paydays) };
+  const index = periodIndex(day, paydays, paidOn);
+  // Limits are filed under the scheduled payday: it stays inside the period
+  // however early the pay turns out to arrive.
+  return { schedule, day, period: periodNumber(index, paydays, paidOn), filedOn: scheduledPayday(index, paydays) };
 }
 
 // GET /api/budgets?date=  (any day in the wanted pay period)
 export async function getBudgets(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
-    const { paydays, day, period } = await periodFor(req, userId, req.query.date);
+    const { schedule, day, period } = await periodFor(req, userId, req.query.date);
 
     // Get user custom or default allocations
     const allocations = await fetchUserAllocations(userId);
 
     // Each category's limit, what carried over to it, and what was spent.
-    const states = await loadCategoryStates(userId, paydays, day);
+    const states = await loadCategoryStates(userId, schedule, day);
     const details = await pool.query(
       `SELECT DISTINCT ON (c.budget_group, c.name, c.id)
               c.id AS category_id, c.name AS category_name, c.icon AS category_icon, c.budget_group, b.id
@@ -176,7 +180,7 @@ export async function getBudgets(req: Request, res: Response) {
 
     res.json({
       data: rows,
-      period: { ...period, paydays },
+      period: { ...period, paydays: schedule.paydays },
       total_budget: totalBudget,
       allocations,
       groups: groupsSummary,
@@ -198,33 +202,45 @@ async function limitIn(userId: number, categoryId: number, period: { start: stri
   return result.rows[0]?.id as number | undefined;
 }
 
+/**
+ * Sets a category's limit for a pay period: changes the one it has, or files a
+ * new one under `filedOn`. A null rollover leaves that choice as it is.
+ */
+export async function saveLimit(
+  userId: number, categoryId: number, amount: number,
+  period: { start: string; end: string }, filedOn: string, rollover: boolean | null,
+): Promise<number> {
+  const existing = await limitIn(userId, categoryId, period);
+  const [year, month, startDay] = filedOn.split('-').map(Number);
+
+  const result = existing
+    ? await pool.query(
+      `UPDATE budgets SET amount = $3, rollover = COALESCE($4::boolean, rollover), updated_at = NOW()
+        WHERE id = $1 AND user_id = $2 RETURNING id`,
+      [existing, userId, amount, rollover])
+    : await pool.query(
+      `INSERT INTO budgets (user_id, category_id, amount, month, year, start_day, rollover)
+       VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::boolean, FALSE))
+       ON CONFLICT (user_id, category_id, year, month, start_day)
+       DO UPDATE SET amount = $3, rollover = COALESCE($7::boolean, budgets.rollover), updated_at = NOW()
+       RETURNING id`,
+      [userId, categoryId, amount, month, year, startDay, rollover]);
+  return result.rows[0].id;
+}
+
 // POST /api/budgets: set a category's limit for the pay period around `date`.
 export async function createBudget(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
     const { category_id, amount, date, rollover } = req.body;
-    const { period } = await periodFor(req, userId, date);
-    const existing = await limitIn(userId, category_id, period);
-    const [year, month, startDay] = period.start.split('-').map(Number);
-
-    const result = existing
-      ? await pool.query(
-        `UPDATE budgets SET amount = $3, rollover = COALESCE($4::boolean, rollover), updated_at = NOW()
-          WHERE id = $1 AND user_id = $2 RETURNING id`,
-        [existing, userId, amount, rollover ?? null])
-      : await pool.query(
-        `INSERT INTO budgets (user_id, category_id, amount, month, year, start_day, rollover)
-         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::boolean, FALSE))
-         ON CONFLICT (user_id, category_id, year, month, start_day)
-         DO UPDATE SET amount = $3, rollover = COALESCE($7::boolean, budgets.rollover), updated_at = NOW()
-         RETURNING id`,
-        [userId, category_id, amount, month, year, startDay, rollover ?? null]);
+    const { period, filedOn } = await periodFor(req, userId, date);
+    const id = await saveLimit(userId, category_id, amount, period, filedOn, rollover ?? null);
 
     const full = await pool.query(`
       SELECT b.*, c.name as category_name, c.icon as category_icon, c.budget_group
       FROM budgets b JOIN categories c ON b.category_id = c.id
       WHERE b.id = $1
-    `, [result.rows[0].id]);
+    `, [id]);
 
     res.status(201).json(full.rows[0]);
   } catch (err: any) {
@@ -238,15 +254,15 @@ export async function createBudget(req: Request, res: Response) {
 export async function copyBudgets(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
-    const { paydays, period } = await periodFor(req, userId, req.body.date);
+    const { schedule, period, filedOn } = await periodFor(req, userId, req.body.date);
     const latest = await pool.query(
       `SELECT TO_CHAR(MAX(${LIMIT_DATE}), 'YYYY-MM-DD') AS date FROM budgets
         WHERE user_id = $1 AND ${LIMIT_DATE} < $2::date`,
       [userId, period.start]
     );
     if (!latest.rows[0]?.date) return res.json({ copied: 0 });
-    const from = periodAt(latest.rows[0].date, paydays);
-    const [year, month, startDay] = period.start.split('-').map(Number);
+    const from = periodAt(latest.rows[0].date, schedule.paydays, schedule.paidOn);
+    const [year, month, startDay] = filedOn.split('-').map(Number);
 
     const result = await pool.query(
       `INSERT INTO budgets (user_id, category_id, amount, month, year, start_day, rollover)

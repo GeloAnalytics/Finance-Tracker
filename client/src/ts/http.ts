@@ -7,7 +7,7 @@ import { todayString } from './utils/date.js';
 
 const BASE = getApiBase();
 
-export async function request<T>(url: string, options?: RequestInit): Promise<T> {
+async function send(url: string, options?: RequestInit): Promise<Response> {
   const token = getAuthToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -34,7 +34,16 @@ export async function request<T>(url: string, options?: RequestInit): Promise<T>
     const err = await res.json().catch(() => ({ error: 'Request failed' }));
     throw new Error(err.error || `HTTP ${res.status}`);
   }
-  return res.json();
+  return res;
+}
+
+export async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  return (await send(url, options)).json();
+}
+
+/** For an endpoint that answers with a file rather than JSON. */
+export async function requestBlob(url: string): Promise<Blob> {
+  return (await send(url)).blob();
 }
 
 // URLSearchParams would send an unset filter as the text "undefined".

@@ -121,6 +121,8 @@ export interface HealthFactor {
   points: number;
   max: number;
   detail: string;
+  /** What would earn full marks, when they have not been. */
+  next?: string;
 }
 
 export interface DashboardSummary {

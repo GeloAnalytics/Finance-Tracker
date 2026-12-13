@@ -3,7 +3,10 @@ import { calculateHealth } from './health';
 
 // Same cases as server/tests/health.test.ts, so demo mode cannot drift unnoticed.
 describe('demo health score', () => {
-  const base = { income: 90000, spending: 60000, spanDays: 90, debtPayments: 0, overdueBills: 0, cushion: 60000 };
+  const base = {
+    income: 90000, spending: 60000, months: 3, debtPayments: 0, overdueBills: 0, cushion: 60000,
+    limitsTotal: 0, limitsKept: 0,
+  };
 
   it('matches the server', () => {
     expect(calculateHealth({ ...base, income: 0 }).score).toBeNull();
@@ -11,6 +14,6 @@ describe('demo health score', () => {
     expect(
       calculateHealth({ ...base, spending: 81000, debtPayments: 6000, overdueBills: 1, cushion: 40500 })
         .factors.map((f) => f.points),
-    ).toEqual([20, 15, 5, 8]);
+    ).toEqual([15, 10, 5, 13]);
   });
 });

@@ -194,9 +194,11 @@ svg { display: block; flex-shrink: 0; }
   font-weight: 700;
 }
 
-.health-details summary { display: flex; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap; cursor: pointer; font-weight: 600; }
-.health-details[open] summary { margin-bottom: var(--space-md); }
+.health-button { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
 .stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr)); gap: var(--space-md); }
+/* Four figures that read as two pairs when there is no room for one row. */
+.stat-row.pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 1200px) { .stat-row.pairs { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .stat { background: var(--color-surface); border: var(--rule); border-radius: var(--radius-md); padding: var(--space-md); min-width: 0; }
 .stat-label { display: flex; align-items: center; gap: var(--space-xs); color: var(--color-ink-2); font-size: var(--text-sm); font-weight: 600; }
 .stat-value { margin-top: var(--space-2xs); font-family: var(--font-display); font-weight: 700; font-size: var(--text-xl); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
