@@ -15,15 +15,17 @@ vi.stubGlobal('sessionStorage', {
 let mockApi: typeof import('../demo/mock-api.js').mockApi;
 
 describe('budget maths', () => {
+  // Periods numbered in order; here they stand for any four in a row.
   const limits = [
-    { category_id: 1, amount: 1000, month: 11, year: 2026, rollover: true },
-    { category_id: 1, amount: 1000, month: 12, year: 2026, rollover: true },
-    { category_id: 2, amount: 500, month: 11, year: 2026, rollover: false },
-    { category_id: 3, amount: 200, month: 12, year: 2026, rollover: false },
+    { category_id: 1, amount: 1000, period: 10, rollover: true },
+    { category_id: 1, amount: 1000, period: 11, rollover: true },
+    { category_id: 2, amount: 500, period: 10, rollover: false },
+    { category_id: 3, amount: 200, period: 11, rollover: false },
   ];
   const spent = [
-    { category_id: 1, month: 11, year: 2026, total: 400 },
-    { category_id: 3, month: 12, year: 2026, total: 250 },
+    { category_id: 1, period: 10, total: 150 },
+    { category_id: 1, period: 10, total: 250 },
+    { category_id: 3, period: 11, total: 250 },
   ];
   const bills = [
     { category_id: 3, amount: 100 },
@@ -32,20 +34,37 @@ describe('budget maths', () => {
   ];
 
   it('gives the same answer in demo mode as on the server', () => {
-    for (const [month, year] of [[11, 2026], [12, 2026], [1, 2027], [5, 2027]]) {
-      const states = client.categoryStates(limits, spent, month, year);
-      expect(states).toEqual(server.categoryStates(limits, spent, month, year));
+    for (const target of [10, 11, 12, 16]) {
+      const states = client.categoryStates(limits, spent, target);
+      expect(states).toEqual(server.categoryStates(limits, spent, target));
       expect(client.reservedTotals(states, bills, 300)).toEqual(server.reservedTotals(states, bills, 300));
     }
     for (const [date, day] of [['2027-01-31', 31], ['2026-12-05', 5], ['2028-01-30', 30]] as const) {
       expect(client.nextMonthlyDate(date, day)).toBe(server.nextMonthlyDate(date, day));
     }
+    for (const paydays of [[], [30], [15, 30]]) {
+      for (const date of ['2026-12-13', '2026-12-30', '2027-02-28', '2027-03-01', '2028-02-29']) {
+        expect(client.periodAt(date, paydays)).toEqual(server.periodAt(date, paydays));
+      }
+    }
   });
 
   it('carries leftovers only where the category says so', () => {
-    const states = client.categoryStates(limits, spent, 12, 2026);
+    const states = client.categoryStates(limits, spent, 11);
     expect(states.find((s) => s.category_id === 1)).toMatchObject({ carried: 600, remaining: 1600 });
     expect(states.find((s) => s.category_id === 2)).toBeUndefined();
+  });
+
+  it('runs a pay period from one payday to the day before the next', () => {
+    expect(client.periodAt('2026-12-13', [15, 30])).toEqual({ start: '2026-11-30', end: '2026-12-14' });
+    expect(client.periodAt('2026-12-15', [30, 15])).toEqual({ start: '2026-12-15', end: '2026-12-29' });
+    expect(client.periodAt('2027-01-02', [15, 30])).toEqual({ start: '2026-12-30', end: '2027-01-14' });
+    // A payday past the end of February falls on its last day.
+    expect(client.periodAt('2027-02-28', [15, 30])).toEqual({ start: '2027-02-28', end: '2027-03-14' });
+    expect(client.periodAt('2026-12-13', [])).toEqual({ start: '2026-12-01', end: '2026-12-31' });
+    const at = client.periodIndex('2026-12-13', [15, 30]);
+    expect(client.periodStart(at + 1, [15, 30])).toBe('2026-12-15');
+    expect(client.periodStart(at - 1, [15, 30])).toBe('2026-11-15');
   });
 
   it('moves a debt to next month once this month is paid', () => {
@@ -154,15 +173,26 @@ describe('demo money planning', () => {
   });
 
   it('carries a ticked limit into the next month and copies limits forward', async () => {
-    const [year, month] = todayString().split('-').map(Number);
-    const next = month === 12 ? { month: 1, year: year + 1 } : { month: month + 1, year };
-    await mockApi.createBudget({ category_id: 1, amount: 100000, month, year, rollover: true });
-    const carried = (await mockApi.getBudgets(next.month, next.year)).data!.find((b) => b.category_id === 1);
+    const next = addDays((await mockApi.getBudgets()).period.end, 1);
+    await mockApi.createBudget({ category_id: 1, amount: 100000, rollover: true });
+    const carried = (await mockApi.getBudgets(next)).data!.find((b) => b.category_id === 1);
     expect(carried?.id).toBeNull();
     expect(carried?.carried).toBeGreaterThan(0);
-    const { copied } = await mockApi.copyBudgets(next.month, next.year);
+    const { copied } = await mockApi.copyBudgets(next);
     expect(copied).toBeGreaterThan(0);
-    expect((await mockApi.copyBudgets(next.month, next.year)).copied).toBe(0);
+    expect((await mockApi.copyBudgets(next)).copied).toBe(0);
+  });
+
+  it('counts income and spending by pay period once paydays are set', async () => {
+    await mockApi.setPaydays([15, 30]);
+    const before = await mockApi.getDashboard();
+    const { start } = before.period;
+    await mockApi.createTransaction({ type: 'income', amount: 2500, category_id: 1, date: start });
+    await mockApi.createTransaction({ type: 'income', amount: 9999, category_id: 1, date: addDays(start, -1) });
+    const after = await mockApi.getDashboard();
+    expect(after.monthly_income).toBe(before.monthly_income + 2500);
+    expect(after.budget_income).toBe(after.monthly_income);
+    expect((await mockApi.getBudgets()).period).toMatchObject({ start, paydays: [15, 30] });
   });
 
   it('has no sample entries dated later than today', async () => {

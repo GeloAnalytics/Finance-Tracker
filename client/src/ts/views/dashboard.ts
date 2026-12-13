@@ -5,7 +5,8 @@ import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, T
 Chart.register(BarController, BarElement, CategoryScale, LinearScale, Legend, Tooltip);
 import { api } from '../api.js';
 import { escapeHtml } from '../utils/sanitize.js';
-import { formatDate, dueState, todayString } from '../utils/date.js';
+import { formatDate, dueState, parseDate, todayString } from '../utils/date.js';
+import { openPaydayDialog, periodLabel } from '../utils/paydays.js';
 import { debtDueDate } from '../utils/budget-math.js';
 import { peso, token } from '../utils/format.js';
 import { icon, IconName } from '../icons.js';
@@ -44,6 +45,7 @@ function renderHealthFactors(summary: DashboardData): string {
 /** How much of the balance is not already spoken for, and what is holding the rest. */
 function renderReserved(summary: DashboardData): string {
   const { reserved, free_to_spend: free } = summary;
+  const span = summary.period.paydays.length ? 'pay period' : 'month';
   const line = (label: string, note: string, amount: number, href: string) => `
     <div class="row">
       <span class="tile">${icon(href === '#bills' ? 'bills' : 'budget', 16)}</span>
@@ -61,7 +63,7 @@ function renderReserved(summary: DashboardData): string {
         ? 'You have reserved more than is in your balance.'
         : `Your balance less ${peso(reserved.total)} that is already spoken for.`}</p>
       ${reserved.total > 0 ? `<div class="rows">
-        ${reserved.budgets ? line('Left in budget limits', 'This month’s limits you have not spent yet', reserved.budgets, '#budget') : ''}
+        ${reserved.budgets ? line('Left in budget limits', `This ${span}’s limits you have not spent yet`, reserved.budgets, '#budget') : ''}
         ${reserved.bills ? line('Bills due now', 'Due today or overdue, and not covered by a limit', reserved.bills, '#bills') : ''}
         ${reserved.set_aside ? line('Set aside', 'Money you put away for something', reserved.set_aside, '#budget') : ''}
       </div>` : ''}
@@ -73,6 +75,11 @@ function renderSummary(summary: DashboardData): string {
   // Without recent income there is nothing to score.
   const scored = summary.health_score !== null;
   const score = summary.health_score ?? 0;
+  const { period } = summary;
+  const byPay = period.paydays.length > 0;
+  // The pay period's dates sit under the figures, so the labels stay short.
+  const span = byPay ? '' : ' this month';
+  const daysLeft = Math.round((parseDate(period.next_payday).getTime() - parseDate(todayString()).getTime()) / 86_400_000);
   return `
     <section class="balance-card" aria-label="Balance">
       <div>
@@ -80,9 +87,13 @@ function renderSummary(summary: DashboardData): string {
         <div class="balance-figure">${peso(summary.total_balance)}</div>
         ${summary.total_saved > 0 ? `<div class="label">plus ${peso(summary.total_saved)} in savings and investments</div>` : ''}
         <div class="balance-flows">
-          <div class="in"><span class="label">Income this month</span><strong>${peso(summary.monthly_income)}</strong></div>
-          <div><span class="label">Spent this month</span><strong>${peso(summary.monthly_expenses)}</strong></div>
-          <div><span class="label">Saved this month</span><strong>${peso(summary.monthly_saved)}</strong></div>
+          <div class="in"><span class="label">Income${span}</span><strong>${peso(summary.monthly_income)}</strong></div>
+          <div><span class="label">Spent${span}</span><strong>${peso(summary.monthly_expenses)}</strong></div>
+          <div><span class="label">Saved${span}</span><strong>${peso(summary.monthly_saved)}</strong></div>
+        </div>
+        <div class="label balance-period">
+          ${byPay ? `Pay period ${periodLabel(period)} ·` : ''}
+          <button type="button" class="link-button" id="btn-paydays">${byPay ? 'Change paydays' : 'Paid twice a month? Set your paydays'}</button>
         </div>
       </div>
       <div class="health">
@@ -93,7 +104,9 @@ function renderSummary(summary: DashboardData): string {
     ${renderReserved(summary)}
     ${scored ? renderHealthFactors(summary) : ''}
     <section class="stat-row">
-      ${stat('wallet', 'Available to budget', peso(summary.budget_income), 'Received in the last 30 days')}
+      ${byPay
+        ? stat('wallet', 'Next payday', formatDate(period.next_payday, { month: 'short', day: 'numeric' }), daysLeft === 1 ? 'Tomorrow' : `In ${daysLeft} days`)
+        : stat('wallet', 'Available to budget', peso(summary.budget_income), 'Received in the last 30 days')}
       ${stat('bills', 'Bills to pay', peso(summary.pending_bills_total), `${summary.pending_bills_count} pending, all payments left`)}
       ${stat('debts', 'Total debt', peso(summary.active_debts_total), 'Active balances')}
       ${stat('savings', 'Savings progress', `${summary.savings_progress}%`, 'Across all goals')}
@@ -161,7 +174,7 @@ function renderRecent(transactions: Transaction[] | undefined): string {
 
 function renderCategories(summary: DashboardData): string {
   const categories = summary.spending_by_category ?? [];
-  if (!categories.length) return '<div class="empty-state">No spending this month.</div>';
+  if (!categories.length) return '<div class="empty-state">No spending yet.</div>';
   const largest = Math.max(...categories.map((c) => c.amount));
   return categories.slice(0, 6).map((c) => `
     <div class="meter">
@@ -189,7 +202,9 @@ function renderTrendChart(summary: DashboardData) {
   trendChart = new Chart(canvas, {
     type: 'bar',
     data: {
-      labels: data.map((t) => formatMonthName(t.month)),
+      labels: data.map((t) => summary.period.paydays.length
+        ? formatDate(t.start, { month: 'short', day: 'numeric' })
+        : formatMonthName(t.start)),
       datasets: [
         { label: 'Income', data: data.map((t) => t.income), backgroundColor: token('--color-chart-income'), borderRadius: 6, maxBarThickness: 24 },
         { label: 'Spending', data: data.map((t) => t.expenses), backgroundColor: token('--color-navy'), borderRadius: 6, maxBarThickness: 24 },
@@ -238,11 +253,11 @@ export const renderDashboard = async () => {
     <div id="dashboard-summary" class="stack"><div class="card empty-state">Loading your summary…</div></div>
     <div class="split">
       <section class="card">
-        <div class="card-head"><h3>Money in and out</h3><span class="muted">6 months</span></div>
+        <div class="card-head"><h3>Money in and out</h3><span class="muted" id="dashboard-trend-span">6 months</span></div>
         <div class="chart-box"><canvas id="chart-income-vs-expenses"></canvas></div>
       </section>
       <section class="card">
-        <div class="card-head"><h3>Where it went</h3><span class="muted">This month</span></div>
+        <div class="card-head"><h3>Where it went</h3><span class="muted" id="dashboard-category-span">This month</span></div>
         <div id="dashboard-categories" class="empty-state">Loading…</div>
       </section>
     </div>
@@ -268,6 +283,12 @@ export const renderDashboard = async () => {
   try {
     const summary: DashboardData = await api.getDashboard();
     set('dashboard-summary', renderSummary(summary));
+    document.getElementById('btn-paydays')?.addEventListener('click',
+      () => openPaydayDialog(summary.period.paydays, () => void renderDashboard()));
+    if (summary.period.paydays.length) {
+      set('dashboard-trend-span', '6 pay periods');
+      set('dashboard-category-span', 'This pay period');
+    }
     set('dashboard-categories', renderCategories(summary), '');
     set('dashboard-upcoming-bills', renderUpcomingBills(summary));
     set('dashboard-recent-tx', renderRecent(summary.recent_transactions));

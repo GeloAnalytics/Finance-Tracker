@@ -128,14 +128,19 @@ export const updateCategorySchema = z.object({
 export const createBudgetSchema = z.object({
   category_id: z.coerce.number().int().positive(),
   amount: nonNegativeAmount,
-  month: z.coerce.number().int().min(1).max(12),
-  year: z.coerce.number().int().min(2020),
+  date: dateOnly.optional(),
   rollover: z.boolean().optional(),
 });
 
 export const copyBudgetsSchema = z.object({
-  month: z.coerce.number().int().min(1).max(12),
-  year: z.coerce.number().int().min(2020),
+  date: dateOnly.optional(),
+});
+
+// Days of the month the account is paid on; an empty list means calendar months.
+export const paydaysSchema = z.object({
+  days: z.array(z.number().int().min(1).max(31)).max(2)
+    .refine(d => d.length < 2 || (d[0] !== d[1] && Math.min(...d) <= 27),
+      'Choose two different days, the earlier one no later than the 27th'),
 });
 
 // Bills schemas

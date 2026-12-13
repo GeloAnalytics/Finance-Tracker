@@ -1,9 +1,10 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
-import { getToday, monthYearOf } from '../utils/dates';
+import { getToday } from '../utils/dates';
 import { calculateHealth, HEALTH_WINDOW_DAYS } from '../services/health';
 import { userIdOf } from '../utils/user';
-import { loadReserved } from '../services/reserved';
+import { loadPaydays, loadReserved } from '../services/reserved';
+import { periodIndex, periodNumber, periodStart } from '../services/budget-math';
 
 const CHART_COLORS = ['#7c5cfc','#34d399','#f59e0b','#ef4444','#3b82f6','#ec4899','#8b5cf6','#14b8a6','#f97316','#6366f1','#a855f7','#06b6d4'];
 
@@ -24,7 +25,11 @@ export async function getDashboardSummary(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
     const today = getToday(req);
-    const { month, year } = monthYearOf(today);
+    // The pay period today falls in; the calendar month when no paydays are set.
+    // The `monthly_*` figures below cover it.
+    const paydays = await loadPaydays(userId);
+    const index = periodIndex(today, paydays);
+    const period = periodNumber(index, paydays);
 
     const allTime = toTotals((await pool.query(`
       SELECT ${KIND} AS kind, COALESCE(SUM(t.amount), 0) AS total
@@ -34,50 +39,50 @@ export async function getDashboardSummary(req: Request, res: Response) {
     const thisMonth = toTotals((await pool.query(`
       SELECT ${KIND} AS kind, COALESCE(SUM(t.amount), 0) AS total
       ${FROM_TRANSACTIONS}
-      WHERE EXTRACT(MONTH FROM t.date) = $1 AND EXTRACT(YEAR FROM t.date) = $2 AND t.user_id = $3
+      WHERE t.date BETWEEN $1::date AND $2::date AND t.user_id = $3
       GROUP BY 1
-    `, [month, year, userId])).rows);
+    `, [period.start, period.end, userId])).rows);
 
-    // A calendar month is useful for reporting, but it is not always the
-    // money available for the next budget.  For example, a salary received on
-    // September 30 is commonly used to fund October.  Keep this separate from
-    // `monthly_income` so neither view is misleading.
+    // The money the next budget can draw on. Paid by the calendar, a salary
+    // received on the 30th usually funds the following month, so look back 30
+    // days; with paydays set it is simply this period's income.
     const rollingIncome = await pool.query(`
       SELECT COALESCE(SUM(amount), 0) AS total
       FROM transactions
       WHERE type = 'income' AND date >= $2::date - 30 AND date <= $2::date
         AND savings_goal_id IS NULL AND user_id = $1
     `, [userId, today]);
-    const budgetIncome = parseFloat(rollingIncome.rows[0].total);
+    const budgetIncome = paydays.length ? thisMonth.income : parseFloat(rollingIncome.rows[0].total);
 
-    // Spending by category (this month)
+    // Spending by category (this period)
     const byCat = await pool.query(`
       SELECT c.name, c.icon, COALESCE(SUM(t.amount), 0) as amount
       FROM transactions t JOIN categories c ON t.category_id = c.id
       WHERE t.type = 'expense' AND c.budget_group IS DISTINCT FROM 'savings'
-        AND EXTRACT(MONTH FROM t.date) = $1 AND EXTRACT(YEAR FROM t.date) = $2 AND t.user_id = $3
+        AND t.date BETWEEN $1::date AND $2::date AND t.user_id = $3
       GROUP BY c.name, c.icon ORDER BY amount DESC LIMIT 10
-    `, [month, year, userId]);
+    `, [period.start, period.end, userId]);
     const spendingByCategory = byCat.rows.map((r: any, i: number) => ({
       name: r.name, icon: r.icon, amount: parseFloat(r.amount), color: CHART_COLORS[i % CHART_COLORS.length],
     }));
 
-    // Monthly trend (last 6 months)
+    // The last six periods.
     const trend = await pool.query(`
-      SELECT TO_CHAR(t.date, 'YYYY-MM') AS month, ${KIND} AS kind, COALESCE(SUM(t.amount), 0) AS total
+      SELECT TO_CHAR(t.date, 'YYYY-MM-DD') AS date, ${KIND} AS kind, COALESCE(SUM(t.amount), 0) AS total
       ${FROM_TRANSACTIONS}
-      WHERE t.date >= date_trunc('month', $2::date) - INTERVAL '5 months' AND t.user_id = $1
+      WHERE t.date >= $2::date AND t.user_id = $1
       GROUP BY 1, 2 ORDER BY 1
-    `, [userId, today]);
+    `, [userId, periodStart(index - 5, paydays)]);
     const trendMap: Record<string, { income: number; expenses: number; saved: number }> = {};
     trend.rows.forEach((r: any) => {
-      if (!trendMap[r.month]) trendMap[r.month] = { income: 0, expenses: 0, saved: 0 };
+      const start = periodStart(periodIndex(r.date, paydays), paydays);
+      const bucket = trendMap[start] ?? (trendMap[start] = { income: 0, expenses: 0, saved: 0 });
       const total = parseFloat(r.total);
-      if (r.kind === 'withdrawn') trendMap[r.month].saved -= total;
-      else if (r.kind === 'saved') trendMap[r.month].saved += total;
-      else trendMap[r.month][r.kind === 'expense' ? 'expenses' : 'income'] = total;
+      if (r.kind === 'withdrawn') bucket.saved -= total;
+      else if (r.kind === 'saved') bucket.saved += total;
+      else bucket[r.kind === 'expense' ? 'expenses' : 'income'] += total;
     });
-    const monthlyTrend = Object.entries(trendMap).map(([m, v]) => ({ month: m, ...v }));
+    const monthlyTrend = Object.entries(trendMap).map(([start, v]) => ({ start, ...v }));
 
     // Recent transactions
     const recent = await pool.query(`
@@ -135,7 +140,7 @@ export async function getDashboardSummary(req: Request, res: Response) {
       'SELECT COALESCE(SUM(opening_balance), 0) AS total FROM wallets WHERE user_id = $1', [userId])).rows[0].total);
     const saved = allTime.saved - allTime.withdrawn;
     const balance = opening + allTime.income - allTime.expense - saved;
-    const reserved = await loadReserved(userId, today);
+    const reserved = await loadReserved(userId, today, paydays);
     // Debts with a due day, and whether this month's payment is recorded.
     const dueDebts = await pool.query(
       `SELECT d.id, d.name, d.due_date AS due_day, d.minimum_payment,
@@ -157,6 +162,7 @@ export async function getDashboardSummary(req: Request, res: Response) {
     });
 
     res.json({
+      period: { ...period, next_payday: periodStart(index + 1, paydays), paydays },
       total_balance: balance,
       reserved,
       free_to_spend: Math.round((balance - reserved.total) * 100) / 100,

@@ -175,6 +175,8 @@ svg { display: block; flex-shrink: 0; }
 .balance-flows { display: flex; gap: var(--space-md) var(--space-xl); flex-wrap: wrap; margin-top: var(--space-lg); }
 .balance-flows strong { display: block; font-size: var(--text-xl); font-variant-numeric: tabular-nums; }
 .balance-flows .in strong { color: var(--color-mint); }
+.balance-period { margin-top: var(--space-md); }
+.link-button { background: none; border: 0; padding: var(--space-xs, 4px) 0; font: inherit; color: var(--color-mint); text-decoration: underline; cursor: pointer; }
 .health { display: flex; flex-direction: column; align-items: center; gap: var(--space-xs); text-align: center; }
 .health-ring {
   display: grid; place-items: center;

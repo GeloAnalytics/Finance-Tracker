@@ -43,8 +43,6 @@ export interface Budget {
   budget_group?: string;
   amount: number;
   spent?: number;
-  month: number;
-  year: number;
   carried?: number;
   rollover?: boolean;
 }
@@ -77,7 +75,17 @@ export interface HealthFactor {
   detail: string;
 }
 
+/** A pay period: payday to the day before the next, or a calendar month. */
+export interface PayPeriod {
+  start: string;
+  end: string;
+  /** Days of the month the account is paid on; empty means calendar months. */
+  paydays: number[];
+}
+
 export interface DashboardData {
+  /** The period today is in. The `monthly_*` figures cover it. */
+  period: PayPeriod & { next_payday: string };
   total_balance: number;
   total_income: number;
   total_expenses: number;
@@ -97,7 +105,7 @@ export interface DashboardData {
   health_score: number | null;
   health_factors: HealthFactor[];
   spending_by_category: { name: string; icon: string; amount: number; color: string }[];
-  monthly_trend: { month: string; income: number; expenses: number; saved: number }[];
+  monthly_trend: { start: string; income: number; expenses: number; saved: number }[];
   recent_transactions: Transaction[];
   active_debts_total: number;
   savings_progress: number;
@@ -147,8 +155,7 @@ export interface BudgetGroupSummary {
 
 export interface BudgetsResponse {
   data: Budget[];
-  month: number;
-  year: number;
+  period: PayPeriod;
   total_budget: number;
   allocations: BudgetAllocation[];
   groups: Record<string, BudgetGroupSummary>;
@@ -255,8 +262,8 @@ export type UpdateSavingsGoalDTO = Partial<CreateSavingsGoalDTO> & { is_complete
 export interface CreateBudgetDTO {
   category_id: number;
   amount: number;
-  month: number;
-  year: number;
+  /** Any day in the pay period the limit is for. */
+  date?: string;
   rollover?: boolean;
 }
 

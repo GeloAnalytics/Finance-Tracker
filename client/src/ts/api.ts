@@ -60,10 +60,12 @@ const liveApi = {
   deleteTransaction: (id: number) => request<{ message: string; id: number }>(`/transactions/${id}`, { method: 'DELETE' }),
 
   // Budgets
-  getBudgets: (month?: number, year?: number) => request<BudgetsResponse>(`/budgets${query({ month, year })}`),
+  getBudgets: (date?: string) => request<BudgetsResponse>(`/budgets${query({ date })}`),
   createBudget: (data: CreateBudgetDTO) => request<BudgetsResponse['data'][number]>('/budgets', { method: 'POST', body: JSON.stringify(data) }),
-  copyBudgets: (month: number, year: number) =>
-    request<{ copied: number }>('/budgets/copy', { method: 'POST', body: JSON.stringify({ month, year }) }),
+  copyBudgets: (date: string) =>
+    request<{ copied: number }>('/budgets/copy', { method: 'POST', body: JSON.stringify({ date }) }),
+  setPaydays: (days: number[]) =>
+    request<{ days: number[] }>('/account/paydays', { method: 'PUT', body: JSON.stringify({ days }) }),
   deleteBudget: (id: number) => request<{ message: string; id: number }>(`/budgets/${id}`, { method: 'DELETE' }),
   suggestBudgets: (income: number) => request<BudgetSuggestion>(`/budgets/suggest?income=${income}`),
 
