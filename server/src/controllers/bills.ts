@@ -37,7 +37,8 @@ export async function getBills(req: Request, res: Response) {
     const totalsQuery = await pool.query(`
       SELECT 
         item_type,
-        COALESCE(SUM(amount), 0) as total
+        -- A monthly item that ends counts every payment it has left.
+        COALESCE(SUM(amount * COALESCE(repeat_left, 1)), 0) as total
       FROM bills_and_items
       WHERE user_id = $1 AND status = 'pending'
       GROUP BY item_type

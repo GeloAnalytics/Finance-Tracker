@@ -463,9 +463,14 @@ async function moneyPlanning() {
   assert.deepEqual(list.map(b => [b.id, b.status]), [[power.id, 'pending']], 'deleting the payment does too');
 
   // ── Monthly items that end ───────────────────────────────────────
+  const owed = async () => [
+    (await call('get', '/bills')).total_pending_bills, (await summary()).pending_bills_total,
+  ];
+  const [pageBefore, overviewBefore] = await owed();
   const plan = await call('post', '/bills',
     { item_type: 'bill', name: 'Plan', amount: 500, due_date: '2027-01-10', repeat_monthly: true, repeat_left: 2 }, 201);
   const pendingPlan = async () => (await call('get', '/bills')).data.filter(b => b.name === 'Plan' && b.status === 'pending');
+  assert.deepEqual(await owed(), [pageBefore + 1000, overviewBefore + 1000], 'both payments are owed');
   await call('post', `/bills/${plan.id}/pay-or-buy`, {});
   const [last] = await pendingPlan();
   assert.deepEqual([last.repeat_left, last.due_date], [1, '2027-02-10']);

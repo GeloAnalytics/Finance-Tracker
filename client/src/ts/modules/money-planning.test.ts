@@ -134,6 +134,16 @@ describe('demo money planning', () => {
     expect(await pending()).toEqual([]);
   });
 
+  it('counts every payment left in the bills to pay', async () => {
+    const total = async () => [
+      (await mockApi.getBills()).total_pending_bills,
+      (await mockApi.getDashboard()).pending_bills_total,
+    ];
+    const [page, overview] = await total();
+    await mockApi.createBill({ item_type: 'bill', name: 'Loan', amount: 957, repeat_monthly: true, repeat_left: 3 });
+    expect(await total()).toEqual([page + 2871, overview + 2871]);
+  });
+
   it('brings money back out of a savings goal', async () => {
     const goal = (await mockApi.getSavings()).data![0];
     const before = await balance();

@@ -285,7 +285,8 @@ async function getDashboard(): Promise<DashboardData> {
     budget_income: budgetIncome,
     monthly_expenses: monthlyExpenses,
     monthly_saved: monthlySaved,
-    pending_bills_total: pendingBills.reduce((sum: number, item: BillItem) => sum + item.amount, 0),
+    // A monthly bill that ends counts every payment it has left.
+    pending_bills_total: pendingBills.reduce((sum: number, item: BillItem) => sum + item.amount * (item.repeat_left || 1), 0),
     pending_bills_count: pendingBills.length,
     upcoming_bills: upcomingBills,
     health_score: health.score,
@@ -890,8 +891,8 @@ export const mockApi = {
     const pending = data.filter((i: BillItem) => i.status === 'pending');
     return {
       data,
-      total_pending_bills: pending.filter((i: BillItem) => i.item_type === 'bill').reduce((s: number, i: BillItem) => s + i.amount, 0),
-      total_pending_to_buy: pending.filter((i: BillItem) => i.item_type === 'to_buy').reduce((s: number, i: BillItem) => s + i.amount, 0),
+      total_pending_bills: pending.filter((i: BillItem) => i.item_type === 'bill').reduce((s: number, i: BillItem) => s + i.amount * (i.repeat_left || 1), 0),
+      total_pending_to_buy: pending.filter((i: BillItem) => i.item_type === 'to_buy').reduce((s: number, i: BillItem) => s + i.amount * (i.repeat_left || 1), 0),
     };
   },
   createBill: async (data: CreateBillDTO): Promise<BillItem> => {
