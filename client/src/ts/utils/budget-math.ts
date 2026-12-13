@@ -95,11 +95,6 @@ export function nextMonthlyDate(date: string, day: number): string {
   return `${nextYear}-${String(nextMonth).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
 }
 
-export function monthEnd(date: string): string {
-  const [year, month] = date.split('-').map(Number);
-  return `${date.slice(0, 7)}-${new Date(Date.UTC(year, month, 0)).getUTCDate()}`;
-}
-
 /**
  * The date a debt's next payment falls on: this month's due day, or next
  * month's once this month's payment is recorded.

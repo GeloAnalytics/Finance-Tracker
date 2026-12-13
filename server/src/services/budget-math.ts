@@ -76,7 +76,7 @@ export function categoryStates(limits: LimitRow[], spent: SpentRow[], month: num
 
 /**
  * Money that is spoken for but not yet spent: what is left of the month's
- * limits, bills due by the end of the month that no limit already covers, and
+ * limits, bills due today or overdue that no limit already covers, and
  * money set aside by hand.
  */
 export function reservedTotals(
@@ -104,10 +104,4 @@ export function nextMonthlyDate(date: string, day: number): string {
   const nextMonth = month === 12 ? 1 : month + 1;
   const last = new Date(Date.UTC(nextYear, nextMonth, 0)).getUTCDate();
   return `${nextYear}-${String(nextMonth).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
-}
-
-/** The last day of the month `date` falls in. */
-export function monthEnd(date: string): string {
-  const [year, month] = date.split('-').map(Number);
-  return `${date.slice(0, 7)}-${new Date(Date.UTC(year, month, 0)).getUTCDate()}`;
 }
