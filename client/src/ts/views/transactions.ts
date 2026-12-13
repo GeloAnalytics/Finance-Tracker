@@ -6,7 +6,7 @@ import { transactionsToCsv } from '../utils/csv.js';
 import { saveTextFile } from '../platform.js';
 import { icon } from '../icons.js';
 import { peso } from '../utils/format.js';
-import { openCategoryManager } from '../utils/category-manager.js';
+import { categoryShortcut, openCategoryManager, wireCategoryShortcut } from '../utils/category-manager.js';
 import { fillWalletSelect, walletField, walletValue } from '../utils/wallet-select.js';
 import type { Transaction, Category } from '../types.js';
 
@@ -96,6 +96,7 @@ export const renderTransactions = async () => {
             <select class="form-select" id="tx-category" required>
               <option value="">Select a category</option>
             </select>
+            ${categoryShortcut()}
           </div>
           <div class="form-group">
             <label class="form-label" for="tx-description">Description</label>
@@ -389,7 +390,26 @@ export const renderTransactions = async () => {
     if (chosen.category_id) category.value = String(chosen.category_id);
   });
 
+  const categorySelect = document.getElementById('tx-category') as HTMLSelectElement;
+  // Only expense categories can be managed.
+  const showShortcut = () => {
+    categorySelect.parentElement!.querySelector('[data-manage-categories]')!
+      .classList.toggle('hidden', typeSelect?.value !== 'expense');
+  };
+  wireCategoryShortcut(categorySelect, async () => {
+    const chosen = categorySelect.selectedOptions[0];
+    await loadCategories();
+    populateCategoryDropdown(categoriesCache, typeSelect?.value as 'income' | 'expense');
+    // An edited payment can sit in a category the list for its type does not offer.
+    if (chosen?.value && categoriesCache.some((c) => String(c.id) === chosen.value)
+      && !categorySelect.querySelector(`option[value="${chosen.value}"]`)) {
+      categorySelect.add(new Option(chosen.text, chosen.value));
+    }
+    void loadTransactions();
+  });
+
   typeSelect?.addEventListener('change', () => {
+    showShortcut();
     populateCategoryDropdown(categoriesCache, typeSelect.value as 'income' | 'expense');
     paysSelect.value = '';
     setCategoryNeeded(true);
@@ -407,7 +427,6 @@ export const renderTransactions = async () => {
     const typeInput = document.getElementById('tx-type') as HTMLSelectElement;
     const dateInput = document.getElementById('tx-date') as HTMLInputElement;
     const amountInput = document.getElementById('tx-amount') as HTMLInputElement;
-    const categorySelect = document.getElementById('tx-category') as HTMLSelectElement;
     const descInput = document.getElementById('tx-description') as HTMLInputElement;
 
     const linkedTo = !tx ? '' : tx.from_bill ? 'a bill' : tx.debt_id ? 'a debt'
@@ -443,6 +462,7 @@ export const renderTransactions = async () => {
       categorySelect.value = '';
       descInput.value = '';
     }
+    showShortcut();
   };
 
   const closeModal = () => {

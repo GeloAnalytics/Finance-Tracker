@@ -14,6 +14,26 @@ const GROUPS: Record<BudgetGroupKey, string> = {
   debt_payments: 'Debt payments',
 };
 
+/** A button for under a category dropdown; `wireCategoryShortcut` makes it work. */
+export const categoryShortcut = () =>
+  `<button type="button" class="btn btn-ghost btn-sm category-shortcut" data-manage-categories>${icon('tags', 16)}Add or edit categories</button>`;
+
+/**
+ * Opens the manager from inside a form. `refill` reloads the dropdown's options;
+ * a newly added category is then chosen, otherwise the choice is kept.
+ */
+export function wireCategoryShortcut(select: HTMLSelectElement, refill: () => Promise<void>): void {
+  select.parentElement!.querySelector('[data-manage-categories]')!.addEventListener('click', () => {
+    openCategoryManager(async () => {
+      const chosen = select.value;
+      const before = new Set([...select.options].map(o => o.value));
+      await refill();
+      const values = [...select.options].map(o => o.value);
+      select.value = values.find(v => !before.has(v)) ?? (values.includes(chosen) ? chosen : '');
+    });
+  });
+}
+
 /** Opens the dialog. `onChange` runs after every saved change. */
 export function openCategoryManager(onChange: () => void): void {
   document.getElementById('category-manager')?.remove();

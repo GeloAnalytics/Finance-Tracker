@@ -4,7 +4,7 @@ import { escapeHtml } from '../utils/sanitize.js';
 import { todayString } from '../utils/date.js';
 import { icon } from '../icons.js';
 import { peso } from '../utils/format.js';
-import { openCategoryManager } from '../utils/category-manager.js';
+import { categoryShortcut, openCategoryManager, wireCategoryShortcut } from '../utils/category-manager.js';
 import { removeViewModals } from '../utils/view-modal.js';
 import { mountSetAside } from './set-aside.js';
 import type { Budget, BudgetAllocation, BudgetGroupKey, Category } from '../types.js';
@@ -111,6 +111,7 @@ export const renderBudget = async () => {
           <div class="form-group">
             <label class="form-label" for="budget-limit-category">Category</label>
             <select class="form-select" id="budget-limit-category" required></select>
+            ${categoryShortcut()}
           </div>
           <div class="form-group">
             <label class="form-label" for="budget-limit-amount">Monthly limit (₱)</label>
@@ -262,13 +263,21 @@ export const renderBudget = async () => {
   const limitSave = document.getElementById('budget-limit-save') as HTMLButtonElement;
   const limitRollover = document.getElementById('budget-limit-rollover') as HTMLInputElement;
 
+  const fillLimitCategories = async () => {
+    const categories: Category[] = await api.getCategories();
+    limitCategory.innerHTML = '<option value="">Select a category</option>' + categories
+      .filter(c => c.type !== 'income')
+      .map(c => `<option value="${c.id}">${escapeHtml(c.icon ?? '')} ${escapeHtml(c.name)}</option>`)
+      .join('');
+  };
+  wireCategoryShortcut(limitCategory, async () => {
+    await fillLimitCategories();
+    void loadBudgets();
+  });
+
   const openLimitModal = async (budget?: Budget) => {
     try {
-      const categories: Category[] = await api.getCategories();
-      limitCategory.innerHTML = '<option value="">Select a category</option>' + categories
-        .filter(c => c.type !== 'income')
-        .map(c => `<option value="${c.id}">${escapeHtml(c.icon ?? '')} ${escapeHtml(c.name)}</option>`)
-        .join('');
+      await fillLimitCategories();
     } catch {
       showToast('Failed to load categories', 'error');
       return;
@@ -276,6 +285,8 @@ export const renderBudget = async () => {
     document.getElementById('budget-limit-title')!.textContent = budget ? 'Edit limit' : 'Add limit';
     limitCategory.value = budget ? String(budget.category_id) : '';
     limitCategory.disabled = !!budget;
+    // The category of an existing limit is fixed.
+    limitCategory.parentElement!.querySelector('[data-manage-categories]')!.classList.toggle('hidden', !!budget);
     limitAmount.value = budget && budget.id !== null ? String(budget.amount) : '';
     limitRollover.checked = !!budget?.rollover;
     limitModal.classList.remove('hidden');

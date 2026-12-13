@@ -7,6 +7,7 @@ import { todayString } from '../utils/date.js';
 import { createViewModal } from '../utils/view-modal.js';
 import { fillWalletSelect, walletField, walletValue } from '../utils/wallet-select.js';
 import { icon } from '../icons.js';
+import { categoryShortcut, wireCategoryShortcut } from '../utils/category-manager.js';
 import { peso } from '../utils/format.js';
 import type { Reserve } from '../types.js';
 
@@ -63,6 +64,7 @@ export function mountSetAside(card: HTMLElement, onChange: () => void): { load: 
       <div class="form-group">
         <label class="form-label" for="use-category">Category (optional)</label>
         <select class="form-select" id="use-category"></select>
+        ${categoryShortcut()}
       </div>
       ${walletField('use-wallet', 'Paid from')}
       <span class="form-hint">This adds an expense to your transactions. It does not use up a category limit.</span>
@@ -142,6 +144,18 @@ export function mountSetAside(card: HTMLElement, onChange: () => void): { load: 
     input(editModal.body, reserve ? 'reserve-amount' : 'reserve-name').focus();
   };
 
+  const fillUseCategories = async () => {
+    const categories = await api.getCategories();
+    select(useModal.body, 'use-category').innerHTML = '<option value="">Uncategorized</option>' + categories
+      .filter((c) => c.type !== 'income')
+      .map((c) => `<option value="${c.id}">${escapeHtml(c.icon ?? '')} ${escapeHtml(c.name)}</option>`)
+      .join('');
+  };
+  wireCategoryShortcut(select(useModal.body, 'use-category'), async () => {
+    await fillUseCategories();
+    onChange();
+  });
+
   const openUse = async (reserve: Reserve) => {
     usingId = reserve.id;
     useModal.setTitle(`Use: ${reserve.name}`);
@@ -155,11 +169,7 @@ export function mountSetAside(card: HTMLElement, onChange: () => void): { load: 
     amount.focus();
     await fillWalletSelect(select(useModal.body, 'use-wallet'));
     try {
-      const categories = await api.getCategories();
-      category.insertAdjacentHTML('beforeend', categories
-        .filter((c) => c.type !== 'income')
-        .map((c) => `<option value="${c.id}">${escapeHtml(c.icon ?? '')} ${escapeHtml(c.name)}</option>`)
-        .join(''));
+      await fillUseCategories();
     } catch {
       showToast('Failed to load categories', 'error');
     }
