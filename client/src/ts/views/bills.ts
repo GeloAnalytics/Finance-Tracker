@@ -1,7 +1,9 @@
 import { api } from '../api.js';
 import { showToast } from '../main.js';
 import { escapeHtml } from '../utils/sanitize.js';
-import { dueState, formatDate } from '../utils/date.js';
+import { dueState, formatDate, todayString } from '../utils/date.js';
+import { createViewModal, removeViewModals } from '../utils/view-modal.js';
+import { fillWalletSelect, walletField, walletValue } from '../utils/wallet-select.js';
 import { askChoice } from '../utils/dialog.js';
 import { icon } from '../icons.js';
 import { peso } from '../utils/format.js';
@@ -14,6 +16,7 @@ export const renderBills = async () => {
   if (!container) return;
   // Remove any stale modal from a previous visit before re-rendering.
   document.getElementById('bills-modal-overlay')?.remove();
+  removeViewModals();
 
   container.innerHTML = `
     <div class="page-header">
@@ -71,6 +74,10 @@ export const renderBills = async () => {
             <input type="date" id="bill-due" class="form-input" />
           </div>
         </div>
+        <label class="check-line">
+          <input type="checkbox" id="bill-repeat">
+          <span>Repeats every month (paying it adds next month's)</span>
+        </label>
         <div class="form-group">
           <label class="form-label" for="bill-category">Category</label>
           <select id="bill-category" class="form-select">
@@ -88,7 +95,11 @@ export const renderBills = async () => {
             <label class="segment"><input type="radio" name="item_status" value="pending" id="radio-pending" checked><span>Pending</span></label>
             <label class="segment"><input type="radio" name="item_status" value="completed" id="radio-completed"><span>Completed</span></label>
           </div>
-          <span class="form-hint">Choosing Completed here records no expense. To record a payment, use the circle in the list.</span>
+          <label class="check-line hidden" id="bill-record-line">
+            <input type="checkbox" id="bill-record" checked>
+            <span>Record it as an expense in Transactions</span>
+          </label>
+          <div class="hidden" id="bill-wallet-line">${walletField('bill-wallet', 'Paid from')}</div>
         </div>
         <div class="form-actions">
           <button type="button" class="btn btn-ghost" id="bills-form-cancel">Cancel</button>
@@ -119,12 +130,31 @@ export const renderBills = async () => {
     }
   };
 
+  // The record option only matters while an item is being marked as completed.
+  const recordLine = billsModal.querySelector('#bill-record-line') as HTMLElement;
+  const recordBox = billsModal.querySelector('#bill-record') as HTMLInputElement;
+  const repeatBox = billsModal.querySelector('#bill-repeat') as HTMLInputElement;
+  const walletLine = billsModal.querySelector('#bill-wallet-line') as HTMLElement;
+  const billWallet = billsModal.querySelector('#bill-wallet') as HTMLSelectElement;
+  const showRecordOption = () => {
+    const completed = (billsModal.querySelector('#radio-completed') as HTMLInputElement).checked;
+    const alreadyDone = allItems.find(i => i.id === editingId)?.status === 'completed';
+    const recording = completed && !alreadyDone;
+    recordLine.classList.toggle('hidden', !recording);
+    walletLine.classList.toggle('hidden', !recording || !recordBox.checked);
+  };
+  billsModal.querySelectorAll('input[name="item_status"]').forEach(radio => {
+    radio.addEventListener('change', showRecordOption);
+  });
+  recordBox.addEventListener('change', showRecordOption);
+
   // Resolves to whether to delete the recorded expense, or null to abort.
   const askRemovePayment = async (item: BillItem): Promise<boolean | null> => {
     if (!item.paid_transaction_id) return false;
+    const next = item.next_bill_id ? " Next month's copy is removed until you pay it again." : '';
     return askChoice(
       'Reopen item',
-      `A ${fmt(item.amount)} expense was recorded when "${item.name}" was completed. Keep it if you are paying again, for example next month. Remove it if it was marked by mistake.`,
+      `A ${fmt(item.amount)} expense was recorded when "${item.name}" was completed. Keep it if you are paying again. Remove it if it was marked by mistake.${next}`,
       [
         { label: 'Keep the expense', value: false, style: 'primary' },
         { label: 'Remove the expense', value: true },
@@ -198,6 +228,7 @@ export const renderBills = async () => {
             <div class="row-meta">
               <span>${item.item_type === 'bill' ? 'Bill' : 'To buy'}</span>
               <span>${item.due_date ? `Due ${formatDate(item.due_date)}` : 'No due date'}</span>
+              ${item.repeat_monthly ? '<span>Repeats monthly</span>' : ''}
               ${item.category_name ? `<span>${escapeHtml(item.category_icon ?? '')} ${escapeHtml(item.category_name)}</span>` : ''}
               ${due === 'overdue' ? '<span class="badge badge-negative">Overdue</span>' : due === 'soon' ? '<span class="badge badge-warning">Due soon</span>' : ''}
             </div>
@@ -217,12 +248,11 @@ export const renderBills = async () => {
     // Wire up action buttons
     list.querySelectorAll('.btn-check').forEach(el => {
       el.addEventListener('click', async () => {
-        const id = Number((el as HTMLElement).dataset.id);
-        try {
-          await api.payOrBuyItem(id, true);
-          showToast('Marked as done!', 'success');
-          loadAll();
-        } catch { showToast('Failed to update', 'error'); }
+        const item = allItems.find(i => i.id === Number((el as HTMLElement).dataset.id));
+        if (!item) return;
+        // Nothing to pay: tick it off without asking.
+        if (item.amount > 0) openPay(item);
+        else await pay(item.id);
       });
     });
 
@@ -262,6 +292,60 @@ export const renderBills = async () => {
       });
     });
   };
+
+  // ── Paying ───────────────────────────────────────────────────────────────
+  const payModal = createViewModal({
+    title: 'Pay',
+    form: true,
+    bodyHtml: `
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="bill-pay-amount">Amount (₱)</label>
+          <input type="number" inputmode="decimal" id="bill-pay-amount" class="form-input" step="0.01" min="0.01" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="bill-pay-date">Date</label>
+          <input type="date" id="bill-pay-date" class="form-input" required>
+        </div>
+      </div>
+      ${walletField('bill-pay-wallet', 'Paid from')}
+      <span class="form-hint">This adds an expense to your transactions.</span>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" data-modal-close>Cancel</button>
+        <button type="submit" class="btn btn-primary">Record payment</button>
+      </div>
+    `,
+  });
+  const payAmount = payModal.body.querySelector<HTMLInputElement>('#bill-pay-amount')!;
+  const payDate = payModal.body.querySelector<HTMLInputElement>('#bill-pay-date')!;
+  const payWallet = payModal.body.querySelector<HTMLSelectElement>('#bill-pay-wallet')!;
+  let payingId: number | null = null;
+
+  const openPay = (item: BillItem) => {
+    payingId = item.id;
+    payModal.setTitle(`${item.item_type === 'bill' ? 'Pay' : 'Buy'}: ${item.name}`);
+    payAmount.value = String(item.amount);
+    payDate.value = todayString();
+    void fillWalletSelect(payWallet);
+    payModal.open();
+    payAmount.focus();
+  };
+
+  const pay = async (id: number, details: Parameters<typeof api.payOrBuyItem>[2] = {}) => {
+    try {
+      const { transaction } = await api.payOrBuyItem(id, true, details);
+      payModal.close();
+      showToast(transaction ? 'Done. Added to your transactions.' : 'Marked as done!', 'success');
+      await loadAll();
+    } catch { showToast('Failed to update', 'error'); }
+  };
+
+  payModal.body.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const amount = Number(payAmount.value);
+    if (payingId === null || !(amount > 0)) { showToast('Enter an amount above ₱0', 'error'); return; }
+    await pay(payingId, { amount, date: payDate.value || undefined, wallet_id: walletValue(payWallet) });
+  });
 
   // ── Modal ────────────────────────────────────────────────────────────────
   const openModal = (item?: BillItem) => {
@@ -307,6 +391,10 @@ export const renderBills = async () => {
       pendingRadio.checked = true;
     }
 
+    recordBox.checked = true;
+    repeatBox.checked = !!item?.repeat_monthly;
+    void fillWalletSelect(billWallet);
+    showRecordOption();
     billsModal.classList.remove('hidden');
     nameEl.focus();
   };
@@ -342,25 +430,29 @@ export const renderBills = async () => {
       due_date: dueEl.value || null,
       category_id: categorySelect.value ? Number(categorySelect.value) : null,
       notes: notesEl.value.trim() || null,
+      repeat_monthly: repeatBox.checked,
     };
     const status: 'pending' | 'completed' = completedRadio.checked ? 'completed' : 'pending';
 
     try {
-      if (editingId !== null) {
-        const id = editingId;
-        const existing = allItems.find(i => i.id === id);
+      const existing = allItems.find(i => i.id === editingId);
+      // Completing goes through pay-or-buy, which records the expense.
+      const completing = status === 'completed' && existing?.status !== 'completed';
+      let id = editingId;
+      if (id !== null) {
         let removePayment = false;
         if (existing?.status === 'completed' && status === 'pending') {
           const answer = await askRemovePayment(existing);
           if (answer === null) return;
           removePayment = answer;
         }
-        await api.updateBill(id, { ...data, status, remove_payment: removePayment });
-        showToast('Item updated!', 'success');
+        await api.updateBill(id, completing ? data : { ...data, status, remove_payment: removePayment });
       } else {
-        await api.createBill(data);
-        showToast('Item added!', 'success');
+        id = (await api.createBill(data)).id;
+        editingId = id; // a retry after a failed payment must not add it twice
       }
+      if (completing) await api.payOrBuyItem(id, recordBox.checked, { wallet_id: walletValue(billWallet) });
+      showToast(existing ? 'Item updated!' : 'Item added!', 'success');
       if (!isActiveView()) return;
       closeModal();
       loadAll();

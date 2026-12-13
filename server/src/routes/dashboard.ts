@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { getDashboardSummary, getCategories } from '../controllers/dashboard';
+import { getDashboardSummary } from '../controllers/dashboard';
+import { getCategories } from '../controllers/categories';
 
 const router = Router();
 

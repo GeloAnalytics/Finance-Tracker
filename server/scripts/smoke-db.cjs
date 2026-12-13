@@ -265,6 +265,243 @@ async function rateLimits() {
   await pool.query("DELETE FROM rate_limits WHERE key LIKE 'smoke:%'");
 }
 
+// Editing categories, and payments staying in step with bills, debts and goals.
+// Uses its own account, with records made before that account had categories of
+// its own, as every account created before this feature does.
+async function categoriesAndSync() {
+  const who = `sync_${Date.now()}`;
+  const signup = await request(app).post('/api/auth/register')
+    .send({ username: who, email: `${who}@example.com`, password: 'SmokeTest123!' });
+  assert.equal(signup.status, 201, JSON.stringify(signup.body));
+  const userId = signup.body.user.id;
+  const headers = { Authorization: `Bearer ${signup.body.token}`, 'X-Client-Date': today };
+  const call = async (method, path, body, status = 200) => {
+    const res = await request(app)[method](`/api${path}`).set(headers).send(body);
+    assert.equal(res.status, status, `${method.toUpperCase()} ${path}: ${res.status} ${JSON.stringify(res.body)}`);
+    return res.body;
+  };
+
+  // ── Categories ───────────────────────────────────────────────────
+  const shared = (await pool.query("SELECT id FROM categories WHERE user_id IS NULL AND name = 'Utilities'")).rows[0].id;
+  await pool.query("INSERT INTO transactions (user_id, type, amount, category_id, date) VALUES ($1, 'expense', 10, $2, $3)",
+    [userId, shared, today]);
+  await pool.query('INSERT INTO budgets (user_id, category_id, amount, month, year) VALUES ($1, $2, 100, 1, 2030)', [userId, shared]);
+
+  const list = async () => call('get', '/categories');
+  const named = async name => (await list()).find(c => c.name === name);
+  const utilities = await named('Utilities');
+  assert.notEqual(utilities.id, shared, 'the account gets its own copy');
+  assert.equal(utilities.use_count, 1, 'earlier records move to the copy');
+  assert.equal((await call('get', '/budgets?month=1&year=2030')).data[0].category_id, utilities.id);
+  assert.equal((await list()).length, new Set((await list()).map(c => c.name)).size, 'copied once');
+  await call('post', '/transactions', { type: 'expense', amount: 1, category_id: shared }, 400);
+
+  const pets = await call('post', '/categories', { name: 'Pets', icon: '🐶', budget_group: 'wants' }, 201);
+  await call('post', '/categories', { name: 'pets', budget_group: 'wants' }, 409);
+  await call('post', '/categories', { name: 'X', budget_group: 'nope' }, 400);
+  const renamed = await call('put', `/categories/${pets.id}`, { name: 'Pet care', budget_group: 'needs' });
+  assert.deepEqual([renamed.name, renamed.icon, renamed.budget_group], ['Pet care', '🐶', 'needs']);
+  await call('put', `/categories/${shared}`, { name: 'Mine now' }, 404);
+  await call('delete', `/categories/${shared}`, undefined, 404);
+
+  const vet = await call('post', '/transactions', { type: 'expense', amount: 300, category_id: pets.id }, 201);
+  await call('delete', `/categories/${pets.id}?move_to=${shared}`, undefined, 400);
+  await call('delete', `/categories/${pets.id}?move_to=${utilities.id}`);
+  const entry = async id => (await call('get', '/transactions?limit=200')).data.find(t => t.id === id);
+  assert.equal((await entry(vet.id)).category_id, utilities.id, 'records move to the chosen category');
+  await call('delete', `/categories/${utilities.id}`);
+  assert.equal((await entry(vet.id)).category_id, null, 'otherwise they become uncategorized');
+
+  // ── Bills ────────────────────────────────────────────────────────
+  const bill = await call('post', '/bills', { item_type: 'bill', name: 'Water', amount: 400 }, 201);
+  const billState = async () => (await call('get', '/bills')).data.find(b => b.id === bill.id);
+  const paid = (await call('post', `/bills/${bill.id}/pay-or-buy`, {})).transaction;
+  assert.equal((await entry(paid.id)).from_bill, true);
+  await call('put', `/bills/${bill.id}`, { amount: 450 });
+  assert.equal((await entry(paid.id)).amount, 450, 'correcting the bill corrects its expense');
+  await call('put', `/transactions/${paid.id}`, { amount: 475 });
+  assert.equal((await billState()).amount, 475, 'and the other way round');
+  await call('delete', `/transactions/${paid.id}`);
+  assert.deepEqual([(await billState()).status, (await billState()).paid_transaction_id], ['pending', null],
+    'deleting the expense reopens the bill');
+
+  // ── Debts ────────────────────────────────────────────────────────
+  const debt = await call('post', '/debts', { name: 'Card', total_amount: 1000, current_balance: 1000 }, 201);
+  const debtState = async () => (await call('get', '/debts')).data.find(d => d.id === debt.id);
+  await call('post', `/debts/${debt.id}/pay`, { amount: 1000.01 }, 400);
+  const part = (await call('post', `/debts/${debt.id}/pay`, { amount: 400 }, 201)).transaction;
+  assert.equal((await debtState()).current_balance, 600);
+  assert.equal((await entry(part.id)).category_name, 'Debt Payment');
+  await call('put', `/transactions/${part.id}`, { amount: 250 });
+  assert.equal((await debtState()).current_balance, 750);
+  const rest = (await call('post', `/debts/${debt.id}/pay`, { amount: 750 }, 201)).transaction;
+  assert.deepEqual([(await debtState()).current_balance, (await debtState()).is_active], [0, false]);
+  await call('delete', `/transactions/${rest.id}`);
+  assert.deepEqual([(await debtState()).current_balance, (await debtState()).is_active], [750, true]);
+  await call('put', `/transactions/${part.id}`, { type: 'income' });
+  assert.equal((await debtState()).current_balance, 1000, 'an entry turned into income pays nothing');
+
+  // ── Savings ──────────────────────────────────────────────────────
+  // Even with every savings category removed, a contribution counts as saved.
+  for (const c of (await list()).filter(c => c.budget_group === 'savings')) await call('delete', `/categories/${c.id}`);
+  const goal = await call('post', '/savings', { name: 'Trip', target_amount: 500 }, 201);
+  const goalState = async () => (await call('get', '/savings')).data.find(g => g.id === goal.id);
+  await call('post', `/savings/${goal.id}/contribute`, { amount: 500 });
+  const put = (await call('get', '/transactions?limit=200')).data.find(t => t.savings_goal_id === goal.id);
+  assert.deepEqual([put.amount, put.category_name, put.description], [500, 'Savings', 'Savings: Trip']);
+  assert.equal((await call('get', '/dashboard/summary')).monthly_saved, 500);
+  await call('put', `/transactions/${put.id}`, { amount: 200 });
+  assert.deepEqual([(await goalState()).current_amount, (await goalState()).is_completed], [200, false]);
+  await call('delete', `/transactions/${put.id}`);
+  assert.equal((await goalState()).current_amount, 0);
+  const before = (await call('get', '/transactions')).total;
+  await call('post', `/savings/${goal.id}/contribute`, { amount: 50, record_transaction: false });
+  assert.equal((await call('get', '/transactions')).total, before, 'money saved earlier need not be recorded');
+
+  assert.ok((await call('get', '/account/export')).categories.length > 0);
+  await pool.query('DELETE FROM users WHERE id = $1', [userId]);
+  assert.equal((await pool.query('SELECT COUNT(*)::int AS n FROM categories WHERE user_id = $1', [userId])).rows[0].n, 0);
+  // A later start must not take an account's copies for the defaults.
+  await initializeDatabase();
+}
+
+// Wallets, set-aside money, carried-over limits, monthly bills and withdrawals.
+async function moneyPlanning() {
+  const who = `plan_${Date.now()}`;
+  const signup = await request(app).post('/api/auth/register')
+    .send({ username: who, email: `${who}@example.com`, password: 'SmokeTest123!' });
+  assert.equal(signup.status, 201, JSON.stringify(signup.body));
+  const userId = signup.body.user.id;
+  const headers = { Authorization: `Bearer ${signup.body.token}`, 'X-Client-Date': today };
+  const call = async (method, path, body, status = 200) => {
+    const res = await request(app)[method](`/api${path}`).set(headers).send(body);
+    assert.equal(res.status, status, `${method.toUpperCase()} ${path}: ${res.status} ${JSON.stringify(res.body)}`);
+    return res.body;
+  };
+  const categories = await call('get', '/categories');
+  const id = name => categories.find(c => c.name === name).id;
+  const all = async () => (await call('get', '/transactions?limit=200')).data;
+  const summary = () => call('get', '/dashboard/summary');
+  const [year, month] = today.split('-').map(Number);
+  const before = month === 1 ? { month: 12, year: year - 1 } : { month: month - 1, year };
+  const lastMonth = `${before.year}-${String(before.month).padStart(2, '0')}-15`;
+
+  // ── Wallets ──────────────────────────────────────────────────────
+  const cash = await call('post', '/wallets', { name: 'Cash', opening_balance: 1000 }, 201);
+  const bank = await call('post', '/wallets', { name: 'Bank' }, 201);
+  await call('post', '/transactions', { type: 'income', amount: 20000, category_id: id('Salary') }, 201);
+  await call('post', '/wallets/transfers', { to_wallet_id: bank.id, amount: 15000 }, 201);
+  await call('post', '/wallets/transfers', { from_wallet_id: bank.id, to_wallet_id: cash.id, amount: 2000 }, 201);
+  await call('post', '/wallets/transfers', { from_wallet_id: cash.id, to_wallet_id: cash.id, amount: 1 }, 400);
+  await call('post', '/transactions', { type: 'expense', amount: 300, category_id: id('Dining Out'), wallet_id: cash.id }, 201);
+  await call('post', '/transactions', { type: 'expense', amount: 1, wallet_id: 999999 }, 400);
+  let wallets = await call('get', '/wallets');
+  assert.deepEqual(wallets.data.map(w => w.balance), [2700, 13000]);
+  assert.deepEqual([wallets.total, wallets.unassigned], [20700, 5000]);
+  assert.equal((await summary()).total_balance, 20700, 'wallet money and the balance agree');
+  assert.equal((await all()).find(t => t.amount === 300).wallet_name, 'Cash');
+
+  // ── Limits that carry over ───────────────────────────────────────
+  await call('post', '/budgets', { category_id: id('Transportation'), amount: 2000, ...before, rollover: true }, 201);
+  await call('post', '/budgets', { category_id: id('Dining Out'), amount: 1000, ...before }, 201);
+  await call('post', '/transactions', { type: 'expense', amount: 500, category_id: id('Transportation'), date: lastMonth }, 201);
+  const view = async () => (await call('get', `/budgets?month=${month}&year=${year}`)).data;
+  let rows = await view();
+  assert.deepEqual(rows.map(r => [r.category_name, r.amount, r.carried, r.id]), [['Transportation', 0, 1500, null]],
+    'only the limit that carries over reaches this month');
+  assert.equal((await call('post', '/budgets/copy', { month, year })).copied, 2);
+  assert.equal((await call('post', '/budgets/copy', { month, year })).copied, 0, 'copying twice adds nothing');
+  rows = await view();
+  assert.deepEqual(rows.map(r => [r.category_name, r.amount, r.carried, r.spent]),
+    [['Transportation', 2000, 1500, 0], ['Dining Out', 1000, 0, 300]]);
+
+  // ── Reserved and free to spend ───────────────────────────────────
+  // Limits left: 3500 + 700. A 900 bill inside Dining Out's limit is partly covered.
+  const meal = await call('post', '/bills',
+    { item_type: 'bill', name: 'Catering', amount: 900, due_date: today, category_id: id('Dining Out') }, 201);
+  const rent = await call('post', '/bills', { item_type: 'bill', name: 'Rent', amount: 5000, due_date: today }, 201);
+  const gift = await call('post', '/reserves', { name: 'Gift', amount: 1200 }, 201);
+  let now = await summary();
+  assert.deepEqual(now.reserved, { budgets: 4200, bills: 5200, set_aside: 1200, total: 10600 });
+  assert.equal(now.free_to_spend, now.total_balance - 10600);
+
+  await call('post', `/reserves/${gift.id}/spend`, { amount: 5000 }, 400);
+  const bought = (await call('post', `/reserves/${gift.id}/spend`,
+    { amount: 200, category_id: id('Dining Out'), wallet_id: cash.id }, 201)).transaction;
+  now = await summary();
+  assert.equal(now.reserved.set_aside, 1000);
+  assert.equal(now.reserved.budgets, 4200, 'spending set-aside money leaves the limits alone');
+  await call('delete', `/transactions/${bought.id}`);
+  assert.equal((await summary()).reserved.set_aside, 1200, 'deleting the expense sets the money aside again');
+  await call('put', `/reserves/${gift.id}`, { amount: 100 });
+  await call('delete', `/reserves/${gift.id}`);
+  await call('delete', `/bills/${meal.id}`);
+  await call('delete', `/bills/${rent.id}`);
+
+  // ── Paying a different amount, and monthly bills ─────────────────
+  const power = await call('post', '/bills',
+    { item_type: 'bill', name: 'Power', amount: 1500, due_date: '2027-01-31', repeat_monthly: true }, 201);
+  const bills = async () => (await call('get', '/bills')).data.filter(b => b.name === 'Power');
+  const paid = (await call('post', `/bills/${power.id}/pay-or-buy`,
+    { amount: 1725.5, date: lastMonth, wallet_id: bank.id })).transaction;
+  assert.deepEqual([paid.amount, paid.date, paid.wallet_id], [1725.5, lastMonth, bank.id]);
+  let list = await bills();
+  const next = list.find(b => b.status === 'pending');
+  assert.deepEqual([next.due_date, next.amount, next.repeat_monthly], ['2027-02-28', 1500, true]);
+  assert.equal(list.find(b => b.id === power.id).amount, 1725.5);
+  await call('put', `/bills/${next.id}`, { due_date: '2027-02-28', amount: 1500 });
+  await call('post', `/bills/${next.id}/pay-or-buy`, {});
+  const third = (await bills()).find(b => b.status === 'pending');
+  assert.equal(third.due_date, '2027-03-31', 'back to the 31st after a short month');
+  await call('put', `/bills/${next.id}`, { status: 'pending', remove_payment: true });
+  assert.ok(!(await bills()).some(b => b.id === third.id), 'reopening removes the next month');
+  await call('delete', `/transactions/${paid.id}`);
+  list = await bills();
+  assert.deepEqual(list.map(b => [b.id, b.status]), [[power.id, 'pending']], 'deleting the payment does too');
+
+  // ── Savings withdrawals ──────────────────────────────────────────
+  const goal = await call('post', '/savings', { name: 'Trip', target_amount: 5000 }, 201);
+  const start = await summary();
+  await call('post', `/savings/${goal.id}/contribute`, { amount: 3000 });
+  await call('post', `/savings/${goal.id}/withdraw`, { amount: 3001 }, 400);
+  assert.equal((await call('post', `/savings/${goal.id}/withdraw`, { amount: 1000 })).current_amount, 2000);
+  now = await summary();
+  assert.equal(now.total_balance, start.total_balance - 2000);
+  assert.equal(now.total_saved, start.total_saved + 2000);
+  assert.equal(now.monthly_saved, start.monthly_saved + 2000);
+  assert.equal(now.monthly_income, start.monthly_income, 'money coming back is not income');
+  assert.equal(now.budget_income, start.budget_income);
+  const out = (await all()).find(t => t.savings_goal_id === goal.id && t.type === 'income');
+  await call('put', `/transactions/${out.id}`, { amount: 1500 });
+  const goalNow = async () => (await call('get', '/savings')).data.find(g => g.id === goal.id).current_amount;
+  assert.equal(await goalNow(), 1500);
+  await call('delete', `/transactions/${out.id}`);
+  assert.equal(await goalNow(), 3000);
+
+  // ── Debt due day ─────────────────────────────────────────────────
+  const debt = await call('post', '/debts', { name: 'Card', total_amount: 900, current_balance: 900, due_date: 15 }, 201);
+  assert.deepEqual((await summary()).due_debts.map(d => [d.name, d.due_day, d.paid_this_month]), [['Card', 15, false]]);
+  await call('post', `/debts/${debt.id}/pay`, { amount: 100, wallet_id: cash.id }, 201);
+  assert.equal((await summary()).due_debts[0].paid_this_month, true);
+
+  // ── Deleting a wallet, and the export ────────────────────────────
+  const total = (await call('get', '/wallets')).total;
+  await call('delete', `/wallets/${bank.id}`);
+  wallets = await call('get', '/wallets');
+  assert.equal(wallets.total, total, 'its records stay, in no wallet');
+  const exported = await call('get', '/account/export');
+  assert.ok(exported.wallets.length === 1 && exported.wallet_transfers.length === 2);
+
+  // Another account cannot use these wallets
+  const stranger = await request(app).post('/api/auth/register')
+    .send({ username: `${who}_b`, email: `${who}_b@example.com`, password: 'SmokeTest123!' });
+  const theirs = { Authorization: `Bearer ${stranger.body.token}`, 'X-Client-Date': today };
+  assert.equal((await request(app).post('/api/transactions').set(theirs)
+    .send({ type: 'expense', amount: 1, wallet_id: cash.id })).status, 400);
+  assert.equal((await request(app).delete(`/api/wallets/${cash.id}`).set(theirs)).status, 404);
+  await pool.query('DELETE FROM users WHERE id IN ($1, $2)', [userId, stranger.body.user.id]);
+}
+
 // Export, change password, sign out everywhere, and delete the account, the
 // way the Account page does. Ends with the account deleted.
 async function accountSettings({ name, call, userId, firstSession }) {
@@ -334,6 +571,8 @@ async function main() {
   // Counters persist in the database, so a rerun would inherit the last run's.
   await pool.query('DELETE FROM rate_limits');
   await rateLimits();
+  await categoriesAndSync();
+  await moneyPlanning();
 
   const name = `smoke_${Date.now()}`;
   const registration = await request(app)

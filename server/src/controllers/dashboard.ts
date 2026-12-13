@@ -3,17 +3,19 @@ import pool from '../db/connection';
 import { getToday, monthYearOf } from '../utils/dates';
 import { calculateHealth, HEALTH_WINDOW_DAYS } from '../services/health';
 import { userIdOf } from '../utils/user';
+import { loadReserved } from '../services/reserved';
 
 const CHART_COLORS = ['#7c5cfc','#34d399','#f59e0b','#ef4444','#3b82f6','#ec4899','#8b5cf6','#14b8a6','#f97316','#6366f1','#a855f7','#06b6d4'];
 
-// Money filed under a savings category is set aside, not spent.
-const KIND = `CASE WHEN t.type = 'expense' AND c.budget_group = 'savings' THEN 'saved' ELSE t.type END`;
+// Money filed under a savings category is set aside, not spent; income filed
+// there is that money coming back out, not new income.
+const KIND = `CASE WHEN c.budget_group = 'savings' THEN CASE WHEN t.type = 'expense' THEN 'saved' ELSE 'withdrawn' END ELSE t.type END`;
 const FROM_TRANSACTIONS = 'FROM transactions t LEFT JOIN categories c ON c.id = t.category_id';
 
-type Totals = { income: number; expense: number; saved: number };
+type Totals = { income: number; expense: number; saved: number; withdrawn: number };
 
 function toTotals(rows: any[]): Totals {
-  const totals: Totals = { income: 0, expense: 0, saved: 0 };
+  const totals: Totals = { income: 0, expense: 0, saved: 0, withdrawn: 0 };
   rows.forEach((r: any) => { totals[r.kind as keyof Totals] = parseFloat(r.total); });
   return totals;
 }
@@ -44,7 +46,7 @@ export async function getDashboardSummary(req: Request, res: Response) {
       SELECT COALESCE(SUM(amount), 0) AS total
       FROM transactions
       WHERE type = 'income' AND date >= $2::date - 30 AND date <= $2::date
-        AND user_id = $1
+        AND savings_goal_id IS NULL AND user_id = $1
     `, [userId, today]);
     const budgetIncome = parseFloat(rollingIncome.rows[0].total);
 
@@ -70,8 +72,10 @@ export async function getDashboardSummary(req: Request, res: Response) {
     const trendMap: Record<string, { income: number; expenses: number; saved: number }> = {};
     trend.rows.forEach((r: any) => {
       if (!trendMap[r.month]) trendMap[r.month] = { income: 0, expenses: 0, saved: 0 };
-      const key = r.kind === 'expense' ? 'expenses' : r.kind as 'income' | 'saved';
-      trendMap[r.month][key] = parseFloat(r.total);
+      const total = parseFloat(r.total);
+      if (r.kind === 'withdrawn') trendMap[r.month].saved -= total;
+      else if (r.kind === 'saved') trendMap[r.month].saved += total;
+      else trendMap[r.month][r.kind === 'expense' ? 'expenses' : 'income'] = total;
     });
     const monthlyTrend = Object.entries(trendMap).map(([m, v]) => ({ month: m, ...v }));
 
@@ -118,7 +122,7 @@ export async function getDashboardSummary(req: Request, res: Response) {
 
     const recentWindow = await pool.query(`
       SELECT
-        COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'income'), 0) AS income,
+        COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'income' AND c.budget_group IS DISTINCT FROM 'savings'), 0) AS income,
         COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'expense' AND c.budget_group IS DISTINCT FROM 'savings'), 0) AS spending,
         COALESCE($2::date - MIN(t.date) + 1, 0)::int AS span_days
       ${FROM_TRANSACTIONS}
@@ -126,6 +130,21 @@ export async function getDashboardSummary(req: Request, res: Response) {
     `, [userId, today]);
 
     const goalsSaved = parseFloat(savingsTotal.rows[0].saved);
+    // Money that was in the wallets before anything was recorded.
+    const opening = Number((await pool.query(
+      'SELECT COALESCE(SUM(opening_balance), 0) AS total FROM wallets WHERE user_id = $1', [userId])).rows[0].total);
+    const saved = allTime.saved - allTime.withdrawn;
+    const balance = opening + allTime.income - allTime.expense - saved;
+    const reserved = await loadReserved(userId, today);
+    // Debts with a due day, and whether this month's payment is recorded.
+    const dueDebts = await pool.query(
+      `SELECT d.id, d.name, d.due_date AS due_day, d.minimum_payment,
+          EXISTS (SELECT 1 FROM transactions t WHERE t.debt_id = d.id AND t.type = 'expense'
+            AND date_trunc('month', t.date) = date_trunc('month', $2::date)) AS paid_this_month
+         FROM debts d
+        WHERE d.user_id = $1 AND d.is_active = true AND d.current_balance > 0 AND d.due_date IS NOT NULL`,
+      [userId, today]
+    );
     const health = calculateHealth({
       income: parseFloat(recentWindow.rows[0].income),
       spending: parseFloat(recentWindow.rows[0].spending),
@@ -134,18 +153,21 @@ export async function getDashboardSummary(req: Request, res: Response) {
       overdueBills: pendingBillsTotal.rows[0].overdue,
       // Goals may hold money from before tracking began; take the larger figure
       // so the same pesos are not counted twice.
-      cushion: Math.max(allTime.income - allTime.expense, goalsSaved),
+      cushion: Math.max(opening + allTime.income - allTime.expense, goalsSaved),
     });
 
     res.json({
-      total_balance: allTime.income - allTime.expense - allTime.saved,
+      total_balance: balance,
+      reserved,
+      free_to_spend: Math.round((balance - reserved.total) * 100) / 100,
+      due_debts: dueDebts.rows,
       total_income: allTime.income,
       total_expenses: allTime.expense,
-      total_saved: allTime.saved,
+      total_saved: saved,
       monthly_income: thisMonth.income,
       budget_income: budgetIncome,
       monthly_expenses: thisMonth.expense,
-      monthly_saved: thisMonth.saved,
+      monthly_saved: thisMonth.saved - thisMonth.withdrawn,
       pending_bills_total: parseFloat(pendingBillsTotal.rows[0].total),
       pending_bills_count: pendingBillsTotal.rows[0].count,
       upcoming_bills: pendingBills.rows.map((bill: any) => ({ ...bill, amount: parseFloat(bill.amount) })),
@@ -162,21 +184,5 @@ export async function getDashboardSummary(req: Request, res: Response) {
   } catch (err: any) {
     console.error('Error fetching dashboard:', err.message);
     res.status(500).json({ error: 'Failed to fetch dashboard data' });
-  }
-}
-
-// GET /api/categories
-export async function getCategories(req: Request, res: Response) {
-  try {
-    const { type } = req.query;
-    let query = 'SELECT * FROM categories';
-    const params: any[] = [];
-    if (type) { query += ' WHERE type = $1 OR type = \'both\''; params.push(type); }
-    query += ' ORDER BY budget_group NULLS FIRST, name';
-    const result = await pool.query(query, params);
-    res.json(result.rows);
-  } catch (err: any) {
-    console.error('Error fetching categories:', err.message);
-    res.status(500).json({ error: 'Failed to fetch categories' });
   }
 }

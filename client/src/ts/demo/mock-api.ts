@@ -6,14 +6,19 @@
 // that every view behaves identically to the real app.
 
 import { getDemoData, saveDemoData } from './mock-store.js';
+import { moneyMockApi, demoReserves, demoWallets, openingTotal } from './mock-money.js';
+import { categoryStates, monthEnd, nextMonthlyDate, reservedTotals, type CategoryState } from '../utils/budget-math.js';
 import { findBestResponse } from './financial-literacy.js';
 import { moduleMockApi } from '../modules/registry-api.js';
 import { parseDate, todayString, addDays } from '../utils/date.js';
 import { calculatePayoff } from '../utils/payoff.js';
 import { calculateHealth, HEALTH_WINDOW_DAYS } from '../utils/health.js';
-import type { DemoTransaction, DemoBudget, DemoDebt, DemoSavingsGoal } from './mock-data.js';
+import type { DemoTransaction, DemoDebt, DemoSavingsGoal } from './mock-data.js';
 import type {
   Category,
+  CategoryDTO,
+  PaymentDetails,
+  Reserve,
   DashboardData,
   PaginatedTransactions,
   Transaction,
@@ -62,22 +67,80 @@ function toTransaction(t: DemoTransaction): Transaction {
     category_icon: cat?.icon,
     description: t.description,
     date: t.date,
+    debt_id: t.debt_id ?? null,
+    savings_goal_id: t.savings_goal_id ?? null,
+    reserve_id: t.reserve_id ?? null,
+    from_bill: !!billPaidBy(t.id),
+    wallet_id: t.wallet_id ?? null,
+    wallet_name: demoWallets().find((w) => w.id === t.wallet_id)?.name ?? null,
   };
 }
 
-function toBudget(b: DemoBudget, spent: number): BudgetsResponse['data'][number] {
-  const cat = categoryById(b.category_id);
-  return {
-    id: b.id,
-    category_id: b.category_id,
-    category_name: cat?.name,
-    category_icon: cat?.icon,
-    budget_group: cat?.budget_group ?? undefined,
-    amount: b.amount,
-    spent,
-    month: b.month,
-    year: b.year,
+function billPaidBy(transactionId: number): BillItem | undefined {
+  return ((getDemoData() as any).bills as BillItem[] | undefined)?.find((b) => b.paid_transaction_id === transactionId);
+}
+
+/** How much a transaction counts towards what it is linked to (negative: taken out). */
+function paymentEffect(tx: DemoTransaction): number {
+  if (tx.savings_goal_id) return tx.type === 'expense' ? tx.amount : -tx.amount;
+  return tx.type === 'expense' ? tx.amount : 0;
+}
+
+/** A linked payment's effect changed by `delta`; applies that change. */
+function applyPaymentChange(tx: DemoTransaction, delta: number): void {
+  if (!delta) return;
+  const store = getDemoData();
+  const debt = store.debts.find((d) => d.id === tx.debt_id);
+  if (debt) {
+    debt.current_balance = Math.max(debt.current_balance - delta, 0);
+    debt.total_amount = Math.max(debt.total_amount, debt.current_balance);
+    debt.is_active = debt.current_balance > 0;
+  }
+  const goal = store.savingsGoals.find((g) => g.id === tx.savings_goal_id);
+  if (goal) {
+    goal.current_amount = Math.max(goal.current_amount + delta, 0);
+    goal.is_completed = goal.current_amount >= goal.target_amount;
+  }
+  const reserve = demoReserves().find((r) => r.id === tx.reserve_id);
+  if (reserve) reserve.amount = Math.max(reserve.amount - delta, 0);
+}
+
+/** Removes the next month's copy a payment created, when it is still unpaid. */
+function removeNextBill(bill: BillItem): void {
+  const store = getDemoData() as any;
+  store.bills = (store.bills ?? []).filter((b: BillItem) => !(b.id === bill.next_bill_id && b.status === 'pending'));
+  bill.next_bill_id = null;
+}
+
+function reopenPaidBill(transactionId: number): void {
+  const bill = billPaidBy(transactionId);
+  if (!bill) return;
+  removeNextBill(bill);
+  bill.status = 'pending';
+  bill.paid_transaction_id = null;
+}
+
+/** Records a payment made from another page as an expense. */
+function addExpense(amount: number, categoryId: number, description: string, date: string, link: Partial<DemoTransaction>): DemoTransaction {
+  const store = getDemoData();
+  const tx: DemoTransaction = {
+    id: store.nextIds.transaction++, type: 'expense', amount, category_id: categoryId,
+    description, date, created_at: new Date().toISOString(), ...link,
   };
+  store.transactions.push(tx);
+  return tx;
+}
+
+const nextCategoryId = () => Math.max(0, ...getDemoData().categories.map((c) => c.id)) + 1;
+
+function categoryForGroup(group: 'savings' | 'debt_payments', name: string, icon: string): number {
+  const { categories } = getDemoData();
+  const found = categories.find((c) => c.budget_group === group && c.name === name)
+    ?? categories.find((c) => c.budget_group === group);
+  if (found) return found.id;
+  const id = nextCategoryId();
+  categories.push({ id, name, icon, type: 'expense', budget_group: group });
+  return id;
 }
 
 function toDebt(d: DemoDebt): Debt {
@@ -108,6 +171,7 @@ async function getDashboard(): Promise<DashboardData> {
   const year = now.getFullYear();
 
   let totalIncome = 0, totalExpenses = 0, totalSaved = 0;
+  const opening = openingTotal();
   let monthlyIncome = 0, monthlyExpenses = 0, monthlySaved = 0, budgetIncome = 0;
   let windowIncome = 0, windowSpending = 0;
   let windowStart: string | null = null;
@@ -116,15 +180,17 @@ async function getDashboard(): Promise<DashboardData> {
   const today = todayString(now);
 
   for (const t of data.transactions) {
-    // Money filed under a savings category is set aside, not spent.
-    const isSaved = t.type === 'expense' && categoryById(t.category_id)?.budget_group === 'savings';
-    const kind = isSaved ? 'saved' : t.type === 'income' ? 'income' : 'expenses';
-    if (kind === 'income') totalIncome += t.amount;
-    else if (kind === 'saved') totalSaved += t.amount;
-    else totalExpenses += t.amount;
+    // Money filed under a savings category is set aside, not spent; income
+    // filed there is that money coming back out.
+    const inSavings = categoryById(t.category_id)?.budget_group === 'savings';
+    const kind = inSavings ? 'saved' : t.type === 'income' ? 'income' : 'expenses';
+    const amount = inSavings && t.type === 'income' ? -t.amount : t.amount;
+    if (kind === 'income') totalIncome += amount;
+    else if (kind === 'saved') totalSaved += amount;
+    else totalExpenses += amount;
 
     const { month: tMonth, year: tYear } = monthYearOf(t.date);
-    if (t.type === 'income' && t.date >= addDays(today, -30) && t.date <= today) budgetIncome += t.amount;
+    if (kind === 'income' && t.date >= addDays(today, -30) && t.date <= today) budgetIncome += t.amount;
     if (t.date > addDays(today, -HEALTH_WINDOW_DAYS) && t.date <= today) {
       if (!windowStart || t.date < windowStart) windowStart = t.date;
       if (kind === 'income') windowIncome += t.amount;
@@ -132,7 +198,7 @@ async function getDashboard(): Promise<DashboardData> {
     }
     if (tMonth === month && tYear === year) {
       if (kind === 'income') monthlyIncome += t.amount;
-      else if (kind === 'saved') monthlySaved += t.amount;
+      else if (kind === 'saved') monthlySaved += amount;
       else {
         monthlyExpenses += t.amount;
         if (t.category_id !== null) {
@@ -145,7 +211,7 @@ async function getDashboard(): Promise<DashboardData> {
     if (parseDate(t.date) >= trendStart) {
       const key = `${tYear}-${String(tMonth).padStart(2, '0')}`;
       if (!trendMap[key]) trendMap[key] = { income: 0, expenses: 0, saved: 0 };
-      trendMap[key][kind] += t.amount;
+      trendMap[key][kind] += amount;
     }
   }
 
@@ -188,11 +254,30 @@ async function getDashboard(): Promise<DashboardData> {
       : 0,
     debtPayments,
     overdueBills: pendingBills.filter((b: BillItem) => b.due_date && b.due_date < today).length,
-    cushion: Math.max(totalIncome - totalExpenses, goalsSaved),
+    cushion: Math.max(opening + totalIncome - totalExpenses, goalsSaved),
   });
 
+  const balance = opening + totalIncome - totalExpenses - totalSaved;
+  const reserved = reservedTotals(
+    demoStates(month, year),
+    pendingBills
+      .filter((b: BillItem) => !b.due_date || b.due_date <= monthEnd(today))
+      .map((b: BillItem) => ({ category_id: b.category_id, amount: b.amount })),
+    demoReserves().reduce((sum, r) => sum + r.amount, 0),
+  );
+  const dueDebts = data.debts
+    .filter((d) => d.is_active && d.current_balance > 0 && d.due_date)
+    .map((d) => ({
+      id: d.id, name: d.name, due_day: d.due_date!, minimum_payment: d.minimum_payment,
+      paid_this_month: data.transactions.some(
+        (t) => t.debt_id === d.id && t.type === 'expense' && t.date.slice(0, 7) === today.slice(0, 7)),
+    }));
+
   return {
-    total_balance: totalIncome - totalExpenses - totalSaved,
+    total_balance: balance,
+    reserved,
+    free_to_spend: Math.round((balance - reserved.total) * 100) / 100,
+    due_debts: dueDebts,
     total_income: totalIncome,
     total_expenses: totalExpenses,
     total_saved: totalSaved,
@@ -217,11 +302,61 @@ function getCategories(type?: string): Promise<Category[]> {
   return delay().then(() => {
     let cats = getDemoData().categories;
     if (type) cats = cats.filter((c) => c.type === type || c.type === 'both');
-    return [...cats].sort((a, b) => {
+    const { transactions } = getDemoData();
+    const bills: BillItem[] = (getDemoData() as any).bills ?? [];
+    return cats.map((c) => ({
+      ...c,
+      use_count: transactions.filter((t) => t.category_id === c.id).length
+        + bills.filter((b) => b.category_id === c.id && b.status === 'pending').length,
+    })).sort((a, b) => {
       const g = (a.budget_group ?? '').localeCompare(b.budget_group ?? '');
       const groupCmp = a.budget_group === null && b.budget_group === null ? 0 : a.budget_group === null ? -1 : b.budget_group === null ? 1 : g;
       return groupCmp !== 0 ? groupCmp : a.name.localeCompare(b.name);
     });
+  });
+}
+
+const nameTaken = (name: string, exceptId = 0) => getDemoData().categories
+  .some((c) => c.id !== exceptId && c.type !== 'income' && c.name.toLowerCase() === name.toLowerCase());
+
+function createCategory(data: CategoryDTO): Promise<Category> {
+  return delay().then(() => {
+    if (nameTaken(data.name)) throw new Error('You already have a category with that name');
+    const category = {
+      id: nextCategoryId(), name: data.name, icon: data.icon || '🏷️', type: 'expense' as const, budget_group: data.budget_group,
+    };
+    getDemoData().categories.push(category);
+    saveDemoData();
+    return { ...category };
+  });
+}
+
+function updateCategory(id: number, data: Partial<CategoryDTO>): Promise<Category> {
+  return delay().then(() => {
+    const category = getDemoData().categories.find((c) => c.id === id && c.type !== 'income');
+    if (!category) throw new Error('Category not found');
+    if (data.name && nameTaken(data.name, id)) throw new Error('You already have a category with that name');
+    if (data.name) category.name = data.name;
+    if (data.icon) category.icon = data.icon;
+    if (data.budget_group) category.budget_group = data.budget_group;
+    saveDemoData();
+    return { ...category };
+  });
+}
+
+function deleteCategory(id: number, moveTo?: number): Promise<{ message: string; id: number }> {
+  return delay().then(() => {
+    const store = getDemoData();
+    const index = store.categories.findIndex((c) => c.id === id && c.type !== 'income');
+    if (index === -1) throw new Error('Category not found');
+    store.categories.splice(index, 1);
+    const records = [...store.transactions, ...(((store as any).bills ?? []) as BillItem[])];
+    for (const record of records) {
+      if (record.category_id === id) record.category_id = moveTo ?? null;
+    }
+    store.budgets = store.budgets.filter((b) => b.category_id !== id);
+    saveDemoData();
+    return { message: 'Category deleted', id };
   });
 }
 
@@ -271,6 +406,7 @@ function createTransaction(data: CreateTransactionDTO): Promise<Transaction> {
       description: data.description ?? null,
       date: data.date || todayString(),
       created_at: new Date().toISOString(),
+      wallet_id: data.wallet_id ?? null,
     };
     store.transactions.push(tx);
     saveDemoData();
@@ -283,11 +419,29 @@ function updateTransaction(id: number, data: UpdateTransactionDTO): Promise<Tran
     const store = getDemoData();
     const tx = store.transactions.find((t) => t.id === id);
     if (!tx) throw new Error('Transaction not found');
+    const before = paymentEffect(tx);
+    const typeBefore = tx.type;
     if (data.type !== undefined) tx.type = data.type;
     if (data.amount !== undefined) tx.amount = data.amount;
     if (data.category_id !== undefined) tx.category_id = data.category_id;
     if (data.description !== undefined) tx.description = data.description ?? null;
     if (data.date !== undefined && data.date) tx.date = data.date;
+    if (data.wallet_id !== undefined) tx.wallet_id = data.wallet_id;
+    if (tx.type === typeBefore) {
+      applyPaymentChange(tx, paymentEffect(tx) - before);
+      const bill = tx.type === 'expense' ? billPaidBy(id) : undefined;
+      if (bill) {
+        bill.amount = tx.amount;
+        bill.category_id = tx.category_id;
+      }
+    } else {
+      // Turned from spending into income or back: it no longer pays anything.
+      applyPaymentChange(tx, -before);
+      reopenPaidBill(id);
+      tx.debt_id = null;
+      tx.savings_goal_id = null;
+      tx.reserve_id = null;
+    }
     saveDemoData();
     return toTransaction(tx);
   });
@@ -298,6 +452,8 @@ function deleteTransaction(id: number): Promise<{ message: string; id: number }>
     const store = getDemoData();
     const idx = store.transactions.findIndex((t) => t.id === id);
     if (idx === -1) throw new Error('Transaction not found');
+    reopenPaidBill(id);
+    applyPaymentChange(store.transactions[idx], -paymentEffect(store.transactions[idx]));
     store.transactions.splice(idx, 1);
     saveDemoData();
     return { message: 'Transaction deleted', id };
@@ -306,14 +462,19 @@ function deleteTransaction(id: number): Promise<{ message: string; id: number }>
 
 // ── Budgets ──────────────────────────────────────────────────────────────────
 
-function spentFor(categoryId: number, month: number, year: number): number {
-  return getDemoData().transactions
-    .filter((t) => t.type === 'expense' && t.category_id === categoryId)
-    .filter((t) => {
-      const { month: m, year: y } = monthYearOf(t.date);
-      return m === month && y === year;
-    })
-    .reduce((sum, t) => sum + t.amount, 0);
+function demoStates(month: number, year: number): CategoryState[] {
+  const { budgets, transactions } = getDemoData();
+  const spent = new Map<string, { category_id: number; month: number; year: number; total: number }>();
+  for (const t of transactions) {
+    // Spending from money set aside by hand was never part of a limit.
+    if (t.type !== 'expense' || t.reserve_id || t.category_id === null) continue;
+    const at = monthYearOf(t.date);
+    const key = `${t.category_id}:${at.year}-${at.month}`;
+    const row = spent.get(key) ?? { category_id: t.category_id, ...at, total: 0 };
+    row.total += t.amount;
+    spent.set(key, row);
+  }
+  return categoryStates(budgets.map((b) => ({ ...b, rollover: !!b.rollover })), [...spent.values()], month, year);
 }
 
 function getBudgets(month?: number, year?: number): Promise<BudgetsResponse> {
@@ -322,9 +483,23 @@ function getBudgets(month?: number, year?: number): Promise<BudgetsResponse> {
     const m = month || now.getMonth() + 1;
     const y = year || now.getFullYear();
 
-    const rows = getDemoData().budgets
-      .filter((b) => b.month === m && b.year === y)
-      .map((b) => toBudget(b, spentFor(b.category_id, m, y)));
+    const rows = demoStates(m, y).map((state) => {
+      const limit = getDemoData().budgets.find((b) => b.category_id === state.category_id && b.month === m && b.year === y);
+      const cat = categoryById(state.category_id);
+      return {
+        id: limit?.id ?? null,
+        category_id: state.category_id,
+        category_name: cat?.name,
+        category_icon: cat?.icon,
+        budget_group: cat?.budget_group ?? undefined,
+        amount: state.amount,
+        carried: state.carried,
+        spent: state.spent,
+        rollover: state.rollover,
+        month: m,
+        year: y,
+      };
+    });
 
     const totalBudget = rows.reduce((sum, b) => sum + b.amount, 0);
     const allocations: BudgetAllocation[] = (getDemoData() as any).allocations ?? [
@@ -354,12 +529,27 @@ function createBudget(data: CreateBudgetDTO): Promise<BudgetsResponse['data'][nu
     let b = store.budgets.find((x) => x.category_id === data.category_id && x.month === data.month && x.year === data.year);
     if (b) {
       b.amount = data.amount;
+      if (data.rollover !== undefined) b.rollover = data.rollover;
     } else {
-      b = { id: store.nextIds.budget++, category_id: data.category_id, amount: data.amount, month: data.month, year: data.year };
+      b = { id: store.nextIds.budget++, category_id: data.category_id, amount: data.amount, month: data.month, year: data.year, rollover: !!data.rollover };
       store.budgets.push(b);
     }
     saveDemoData();
-    return toBudget(b, spentFor(b.category_id, b.month, b.year));
+    return { ...b };
+  });
+}
+
+function copyBudgets(month: number, year: number): Promise<{ copied: number }> {
+  return delay().then(() => {
+    const store = getDemoData();
+    const index = (b: { month: number; year: number }) => b.year * 12 + b.month;
+    const earlier = store.budgets.filter((b) => index(b) < year * 12 + month);
+    const latest = Math.max(0, ...earlier.map(index));
+    const missing = earlier.filter((b) => index(b) === latest
+      && !store.budgets.some((x) => x.category_id === b.category_id && x.month === month && x.year === year));
+    for (const b of missing) store.budgets.push({ ...b, id: store.nextIds.budget++, month, year });
+    saveDemoData();
+    return { copied: missing.length };
   });
 }
 
@@ -456,6 +646,22 @@ function deleteDebt(id: number): Promise<{ message: string; id: number }> {
   });
 }
 
+function payDebt(id: number, amount: number, details: PaymentDetails = {}): Promise<{ debt: Debt; transaction: Transaction }> {
+  return delay().then(() => {
+    const debt = getDemoData().debts.find((d) => d.id === id);
+    if (!debt) throw new Error('Debt not found');
+    if (!(amount > 0)) throw new Error('Amount must be greater than 0');
+    if (amount > debt.current_balance) throw new Error('That is more than the balance left on this debt');
+    debt.current_balance = Math.round((debt.current_balance - amount) * 100) / 100;
+    debt.is_active = debt.current_balance > 0;
+    const tx = addExpense(amount, details.category_id || categoryForGroup('debt_payments', 'Debt Payment', '💳'),
+      details.description || `Debt payment: ${debt.name}`, details.date || todayString(),
+      { debt_id: debt.id, wallet_id: details.wallet_id ?? null });
+    saveDemoData();
+    return { debt: toDebt(debt), transaction: toTransaction(tx) };
+  });
+}
+
 function getPayoffPlan(method: string, extraPayment = 0): Promise<PayoffPlan> {
   return delay().then(() =>
     calculatePayoff(
@@ -532,15 +738,51 @@ function deleteSavingsGoal(id: number): Promise<{ message: string; id: number }>
   });
 }
 
-function contributeSavings(id: number, amount: number): Promise<SavingsGoal> {
+function contributeSavings(id: number, amount: number, record = true, details: PaymentDetails = {}): Promise<SavingsGoal> {
   return delay().then(() => {
     const store = getDemoData();
     const goal = store.savingsGoals.find((g) => g.id === id);
     if (!goal) throw new Error('Savings goal not found');
     goal.current_amount += amount;
     goal.is_completed = goal.current_amount >= goal.target_amount;
+    if (record) {
+      addExpense(amount, categoryForGroup('savings', 'Savings', '🏦'), details.description || `Savings: ${goal.name}`,
+        details.date || todayString(), { savings_goal_id: goal.id, wallet_id: details.wallet_id ?? null });
+    }
     saveDemoData();
     return toSavingsGoal(goal);
+  });
+}
+
+function withdrawSavings(id: number, amount: number, record = true, details: PaymentDetails = {}): Promise<SavingsGoal> {
+  return delay().then(() => {
+    const goal = getDemoData().savingsGoals.find((g) => g.id === id);
+    if (!goal) throw new Error('Savings goal not found');
+    if (amount > goal.current_amount) throw new Error('That is more than this goal holds');
+    goal.current_amount -= amount;
+    goal.is_completed = goal.current_amount >= goal.target_amount;
+    if (record) {
+      const tx = addExpense(amount, categoryForGroup('savings', 'Savings', '🏦'),
+        details.description || `Savings withdrawal: ${goal.name}`, details.date || todayString(),
+        { savings_goal_id: goal.id, wallet_id: details.wallet_id ?? null });
+      tx.type = 'income';
+    }
+    saveDemoData();
+    return toSavingsGoal(goal);
+  });
+}
+
+function spendReserve(id: number, amount: number, details: PaymentDetails = {}): Promise<{ reserve: Reserve; transaction: Transaction }> {
+  return delay().then(() => {
+    const reserve = demoReserves().find((r) => r.id === id);
+    if (!reserve) throw new Error('Not found');
+    if (amount > reserve.amount) throw new Error('That is more than is set aside. Add to it first.');
+    reserve.amount -= amount;
+    const tx = addExpense(amount, details.category_id ?? 0, details.description || reserve.name,
+      details.date || todayString(), { reserve_id: id, wallet_id: details.wallet_id ?? null });
+    tx.category_id = details.category_id ?? null;
+    saveDemoData();
+    return { reserve: { ...reserve }, transaction: toTransaction(tx) };
   });
 }
 
@@ -591,6 +833,9 @@ function clearChatHistory(): Promise<{ message: string }> {
 export const mockApi = {
   getDashboard,
   getCategories,
+  createCategory,
+  updateCategory,
+  deleteCategory,
   getTransactions,
   createTransaction,
   updateTransaction,
@@ -598,17 +843,22 @@ export const mockApi = {
   getBudgets,
   createBudget,
   deleteBudget,
+  copyBudgets,
   suggestBudgets,
   getDebts,
   createDebt,
   updateDebt,
   deleteDebt,
+  payDebt,
   getPayoffPlan,
   getSavings,
   createSavingsGoal,
   updateSavingsGoal,
   deleteSavingsGoal,
   contributeSavings,
+  withdrawSavings,
+  ...moneyMockApi,
+  spendReserve,
   sendMessage,
   getChatHistory,
   clearChatHistory,
@@ -661,6 +911,7 @@ export const mockApi = {
     if (idx === -1) throw new Error('Not found');
     const { remove_payment: removePayment, ...changes } = data;
     const item: BillItem = { ...store.bills[idx], ...changes };
+    if (data.due_date !== undefined && data.due_date !== store.bills[idx].due_date) item.repeat_day = null;
     if (data.status === 'pending') {
       if (removePayment && item.paid_transaction_id) {
         const demo = getDemoData();
@@ -669,6 +920,12 @@ export const mockApi = {
       item.paid_transaction_id = null;
     }
     store.bills[idx] = item;
+    if (data.status === 'pending' && item.next_bill_id) removeNextBill(item);
+    const payment = getDemoData().transactions.find((t) => t.id === item.paid_transaction_id);
+    if (payment && (data.amount !== undefined || data.category_id !== undefined) && item.amount > 0) {
+      payment.amount = item.amount;
+      payment.category_id = item.category_id;
+    }
     saveDemoData();
     return withCategory(item);
   },
@@ -679,7 +936,7 @@ export const mockApi = {
     saveDemoData();
     return { message: 'Deleted', id };
   },
-  payOrBuyItem: async (id: number, createTransaction = true): Promise<{ item: BillItem; transaction: any }> => {
+  payOrBuyItem: async (id: number, createTransaction = true, details: PaymentDetails & { amount?: number } = {}): Promise<{ item: BillItem; transaction: any }> => {
     await delay();
     const store = getDemoData() as any;
     store.bills = store.bills ?? [];
@@ -687,18 +944,25 @@ export const mockApi = {
     if (!item) throw new Error('Not found');
     if (item.status === 'completed') throw new Error('Item has already been completed');
     item.status = 'completed';
+    const planned = item.amount;
+    item.amount = details.amount ?? planned;
+    const paidOn = details.date || todayString();
+    if (item.repeat_monthly && !item.next_bill_id) {
+      const due = item.due_date || paidOn;
+      const day = item.repeat_day || Number(due.slice(8, 10));
+      const next: BillItem = {
+        ...item, id: Date.now(), amount: planned, status: 'pending', due_date: nextMonthlyDate(due, day),
+        repeat_day: day, next_bill_id: null, paid_transaction_id: null, created_at: new Date().toISOString(),
+      };
+      store.bills.push(next);
+      item.next_bill_id = next.id;
+    }
     let transaction: Transaction | null = null;
     if (createTransaction && item.amount > 0) {
-      const raw = {
-        id: store.nextIds.transaction++,
-        type: 'expense' as const,
-        amount: item.amount,
-        category_id: item.category_id,
-        description: `${item.item_type === 'bill' ? 'Paid Bill' : 'Purchased Item'}: ${item.name}`,
-        date: todayString(),
-        created_at: new Date().toISOString(),
-      };
-      store.transactions.push(raw);
+      const raw = addExpense(item.amount, 0,
+        details.description || `${item.item_type === 'bill' ? 'Paid Bill' : 'Purchased Item'}: ${item.name}`,
+        paidOn, { wallet_id: details.wallet_id ?? null });
+      raw.category_id = details.category_id || item.category_id;
       item.paid_transaction_id = raw.id;
       transaction = toTransaction(raw);
     }

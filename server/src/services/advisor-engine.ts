@@ -111,7 +111,7 @@ async function analyzeUserFinances(userId: number, today: string): Promise<strin
     const { month, year } = monthYearOf(today);
 
     const monthly = await pool.query(`
-      SELECT CASE WHEN t.type = 'expense' AND c.budget_group = 'savings' THEN 'saved' ELSE t.type END AS kind,
+      SELECT CASE WHEN c.budget_group = 'savings' THEN CASE WHEN t.type = 'expense' THEN 'saved' ELSE 'withdrawn' END ELSE t.type END AS kind,
         COALESCE(SUM(t.amount), 0) AS total
       FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
       WHERE EXTRACT(MONTH FROM t.date) = $1 AND EXTRACT(YEAR FROM t.date) = $2 AND t.user_id = $3

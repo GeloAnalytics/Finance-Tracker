@@ -4,6 +4,9 @@ import { escapeHtml } from '../utils/sanitize.js';
 import type { Debt } from '../types.js';
 import { icon } from '../icons.js';
 import { peso } from '../utils/format.js';
+import { dueState, formatDate, todayString } from '../utils/date.js';
+import { debtDueDate } from '../utils/budget-math.js';
+import { fillWalletSelect, walletField, walletValue } from '../utils/wallet-select.js';
 
 export const renderDebts = async () => {
   const container = document.getElementById('page-container');
@@ -33,6 +36,10 @@ export const renderDebts = async () => {
             <option value="avalanche">Avalanche: highest interest first</option>
           </select>
           <button type="button" class="btn btn-secondary" id="btn-calc-payoff">Calculate plan</button>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="payoff-extra">Extra you can pay each month (₱, optional)</label>
+          <input type="number" inputmode="decimal" id="payoff-extra" class="form-input" step="0.01" min="0" placeholder="0.00">
         </div>
         <div id="payoff-result" class="muted">Pick a method to see how long it takes.</div>
       </section>
@@ -72,6 +79,10 @@ export const renderDebts = async () => {
               <input type="number" inputmode="decimal" id="debt-minimum" class="form-input" step="0.01" min="0" placeholder="0.00" required>
             </div>
           </div>
+          <div class="form-group">
+            <label class="form-label" for="debt-due">Due day of the month (optional)</label>
+            <input type="number" inputmode="numeric" id="debt-due" class="form-input" step="1" min="1" max="31" placeholder="e.g. 15">
+          </div>
           <div class="form-actions">
             <button type="button" class="btn btn-ghost" id="btn-cancel-debt-modal">Cancel</button>
             <button type="submit" class="btn btn-primary" id="btn-save-debt">Save debt</button>
@@ -81,14 +92,86 @@ export const renderDebts = async () => {
     </div>
   `);
 
+  document.getElementById('debt-pay-modal')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="modal-overlay hidden" id="debt-pay-modal">
+      <div class="modal-content" role="dialog" aria-labelledby="debt-pay-title">
+        <div class="modal-header">
+          <h3 class="modal-title" id="debt-pay-title">Record payment</h3>
+          <button type="button" class="icon-btn" id="btn-close-pay-modal" aria-label="Close">${icon('close')}</button>
+        </div>
+        <form id="debt-pay-form" class="modal-body">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="debt-pay-amount">Amount (₱)</label>
+              <input type="number" inputmode="decimal" id="debt-pay-amount" class="form-input" step="0.01" min="0.01" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="debt-pay-date">Date</label>
+              <input type="date" id="debt-pay-date" class="form-input" required>
+            </div>
+          </div>
+          ${walletField('debt-pay-wallet', 'Paid from')}
+          <span class="form-hint">This lowers the balance and adds an expense to your transactions.</span>
+          <div class="form-actions">
+            <button type="button" class="btn btn-ghost" id="btn-cancel-pay-modal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="btn-save-payment">Record payment</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `);
+  const payModal = document.getElementById('debt-pay-modal')!;
+  const payAmount = document.getElementById('debt-pay-amount') as HTMLInputElement;
+  const payDate = document.getElementById('debt-pay-date') as HTMLInputElement;
+  const paySave = document.getElementById('btn-save-payment') as HTMLButtonElement;
+  const payWallet = document.getElementById('debt-pay-wallet') as HTMLSelectElement;
+  // Debts with a payment recorded this month.
+  let paidThisMonth = new Set<number>();
+  let payingDebtId: number | null = null;
+
   let debtsCache: Debt[] = [];
   let editingDebtId: number | null = null;
+
+  const openPayModal = (debt: Debt) => {
+    payingDebtId = debt.id;
+    document.getElementById('debt-pay-title')!.textContent = `Pay: ${debt.name}`;
+    const minimum = debt.minimum_payment > 0 ? Math.min(debt.minimum_payment, debt.current_balance) : null;
+    payAmount.value = minimum === null ? '' : String(minimum);
+    payAmount.max = String(debt.current_balance);
+    payDate.value = todayString();
+    void fillWalletSelect(payWallet);
+    payModal.classList.remove('hidden');
+    payAmount.focus();
+  };
+  const closePayModal = () => payModal.classList.add('hidden');
+  document.getElementById('btn-close-pay-modal')?.addEventListener('click', closePayModal);
+  document.getElementById('btn-cancel-pay-modal')?.addEventListener('click', closePayModal);
+  payModal.addEventListener('click', (e) => { if (e.target === payModal) closePayModal(); });
+
+  document.getElementById('debt-pay-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const amount = Number(payAmount.value);
+    if (payingDebtId === null || !(amount > 0)) { showToast('Enter an amount above ₱0', 'error'); return; }
+    paySave.disabled = true;
+    try {
+      await api.payDebt(payingDebtId, amount, { date: payDate.value || undefined, wallet_id: walletValue(payWallet) });
+      closePayModal();
+      showToast('Payment recorded and added to your transactions', 'success');
+      loadDebts();
+    } catch (err: any) {
+      showToast(err.message || 'Failed to record the payment', 'error');
+    } finally {
+      paySave.disabled = false;
+    }
+  });
 
   // ── Load Debts ───────────────────────────────────────────────────────────────
   const loadDebts = async () => {
     try {
-      const response = await api.getDebts();
+      const [response, summary] = await Promise.all([api.getDebts(), api.getDashboard().catch(() => null)]);
       debtsCache = response.data ?? [];
+      paidThisMonth = new Set((summary?.due_debts ?? []).filter((d) => d.paid_this_month).map((d) => d.id));
       const list = document.getElementById('debt-list');
       const totalEl = document.getElementById('debt-total');
       if (!list || !totalEl) return;
@@ -106,6 +189,10 @@ export const renderDebts = async () => {
         const balance  = d.current_balance || 0;
         const interest = d.interest_rate   || 0;
         const minimum  = d.minimum_payment || 0;
+        const due = d.due_date && balance > 0
+          ? debtDueDate(d.due_date, paidThisMonth.has(d.id), todayString())
+          : null;
+        const state = dueState(due);
         const paid = d.total_amount > 0 ? Math.max(0, Math.min(100, (1 - balance / d.total_amount) * 100)) : 0;
         return `
           <div class="meter">
@@ -116,10 +203,13 @@ export const renderDebts = async () => {
                   <span>${interest.toFixed(2)}% a year</span>
                   <span>Minimum ${peso(minimum)}</span>
                   <span>${paid.toFixed(0)}% of ${peso(d.total_amount)} paid</span>
+                  ${due ? `<span>${paidThisMonth.has(d.id) ? 'Next due' : 'Due'} ${formatDate(due, { month: 'short', day: 'numeric' })}</span>` : ''}
+                  ${state === 'overdue' ? '<span class="badge badge-warning">No payment recorded</span>' : state === 'soon' ? '<span class="badge badge-warning">Due soon</span>' : ''}
                 </div>
               </div>
               <div class="row-end">
                 <span class="stat-value">${peso(balance)}</span>
+                ${balance > 0 ? `<button type="button" class="btn btn-primary btn-sm btn-pay-debt" data-id="${d.id}">Pay</button>` : ''}
                 <button type="button" class="icon-btn btn-edit-debt" data-id="${d.id}" aria-label="Edit debt" title="Edit">${icon('edit')}</button>
                 <button type="button" class="icon-btn danger btn-delete-debt" data-id="${d.id}" aria-label="Delete debt" title="Delete">${icon('trash')}</button>
               </div>
@@ -128,6 +218,13 @@ export const renderDebts = async () => {
           </div>
         `;
       }).join('');
+
+      list.querySelectorAll<HTMLButtonElement>('.btn-pay-debt').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const debt = debtsCache.find(d => d.id === Number(btn.dataset.id));
+          if (debt) openPayModal(debt);
+        });
+      });
 
       // Attach edit listeners
       document.querySelectorAll('.btn-edit-debt').forEach(btn => {
@@ -172,14 +269,15 @@ export const renderDebts = async () => {
     res.innerHTML = '<span class="muted">Calculating…</span>';
 
     try {
-      const plan = await api.getPayoffPlan(method);
+      const extra = Math.max(Number((document.getElementById('payoff-extra') as HTMLInputElement).value) || 0, 0);
+      const plan = await api.getPayoffPlan(method, extra);
       if (plan.order.length === 0) {
         res.innerHTML = '<span class="muted">No active debts to calculate. Add a debt first.</span>';
       } else if (!plan.payable) {
         res.innerHTML = '<span class="negative">At these minimum payments your debts will not be cleared within 30 years. Raise a minimum payment and calculate again.</span>';
       } else {
         const interest = plan.total_interest.toLocaleString('en-US', { minimumFractionDigits: 2 });
-        res.innerHTML = `Using the <strong>${escapeHtml(method)}</strong> method, you can be debt-free in <strong>${escapeHtml(plan.total_months)} months</strong>. Total interest paid: <strong>₱${interest}</strong>.`;
+        res.innerHTML = `Using the <strong>${escapeHtml(method)}</strong> method${extra ? `, paying ${peso(extra)} extra a month,` : ''} you can be debt-free in <strong>${escapeHtml(plan.total_months)} months</strong>. Total interest paid: <strong>₱${interest}</strong>.`;
       }
     } catch {
       res.innerHTML = '<span class="negative">Could not calculate a plan. Please try again.</span>';
@@ -203,8 +301,10 @@ export const renderDebts = async () => {
     const balanceInput = document.getElementById('debt-balance') as HTMLInputElement;
     const interestInput = document.getElementById('debt-interest') as HTMLInputElement;
     const minimumInput = document.getElementById('debt-minimum') as HTMLInputElement;
+    const dueInput = document.getElementById('debt-due') as HTMLInputElement;
 
     if (debt) {
+      dueInput.value = debt.due_date ? String(debt.due_date) : '';
       nameInput.value = debt.name;
       balanceInput.value = String(debt.current_balance);
       interestInput.value = String(debt.interest_rate);
@@ -237,7 +337,14 @@ export const renderDebts = async () => {
     const interestVal = parseFloat((document.getElementById('debt-interest') as HTMLInputElement).value);
     const minimumVal = parseFloat((document.getElementById('debt-minimum') as HTMLInputElement).value);
 
+    const dueText = (document.getElementById('debt-due') as HTMLInputElement).value;
+    const dueVal = dueText ? Number(dueText) : null;
+
     if (!nameVal) { showToast('Please enter a debt name', 'error'); return; }
+    if (dueVal !== null && !(Number.isInteger(dueVal) && dueVal >= 1 && dueVal <= 31)) {
+      showToast('Due day must be from 1 to 31', 'error');
+      return;
+    }
     // A new debt needs a balance; an existing one can be paid down to zero.
     if (isNaN(balanceVal) || balanceVal < 0 || (editingDebtId === null && balanceVal === 0)) {
       showToast('Balance must be greater than ₱0', 'error');
@@ -261,6 +368,7 @@ export const renderDebts = async () => {
           interest_rate: interestVal,
           minimum_payment: minimumVal,
           is_active: balanceVal > 0,
+          due_date: dueVal,
         });
         showToast('Debt updated successfully!', 'success');
       } else {
@@ -270,6 +378,7 @@ export const renderDebts = async () => {
           total_amount: balanceVal,
           interest_rate: interestVal,
           minimum_payment: minimumVal,
+          due_date: dueVal,
         });
         showToast('Debt added successfully!', 'success');
       }

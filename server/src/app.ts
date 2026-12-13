@@ -8,6 +8,9 @@ import transactionRoutes from './routes/transactions';
 import budgetRoutes from './routes/budgets';
 import debtRoutes from './routes/debts';
 import savingsRoutes from './routes/savings';
+import categoryRoutes from './routes/categories';
+import walletRoutes from './routes/wallets';
+import reserveRoutes from './routes/reserves';
 import dashboardRoutes from './routes/dashboard';
 import advisorRoutes from './routes/advisor';
 import { requireAuth } from './middleware/auth';
@@ -149,10 +152,9 @@ app.use('/api/savings', requireAuth, savingsRoutes);
 app.use('/api/bills', requireAuth, billRoutes);
 mountModules(app, requireAuth);
 app.use('/api/dashboard', requireAuth, dashboardRoutes);
-app.use('/api/categories', requireAuth, (req, res) => {
-  // Forward to dashboard categories handler
-  import('./controllers/dashboard').then(m => m.getCategories(req, res));
-});
+app.use('/api/categories', requireAuth, categoryRoutes);
+app.use('/api/wallets', requireAuth, walletRoutes);
+app.use('/api/reserves', requireAuth, reserveRoutes);
 app.use('/api/advisor', requireAuth, advisorRoutes);
 app.use('/api/account', requireAuth, accountRoutes);
 app.use('/api/admin', requireAuth, requireAdmin, adminRoutes);

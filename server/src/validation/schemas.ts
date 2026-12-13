@@ -2,6 +2,10 @@ import { z } from 'zod';
 
 import { positiveAmount, nonNegativeAmount, dateOnly } from './common';
 
+const recordId = z.coerce.number().int().positive();
+const optionalId = recordId.nullable().optional();
+const note = z.string().trim().max(500).nullable().optional();
+
 // Auth schemas
 export const registerSchema = z.object({
   username: z.string().trim().min(3, 'Username must be at least 3 characters').max(50, 'Username too long')
@@ -34,6 +38,7 @@ export const createTransactionSchema = z.object({
   category_id: z.coerce.number().int().positive().nullable().optional(),
   description: z.string().trim().max(500).nullable().optional(),
   date: dateOnly.optional(),
+  wallet_id: optionalId,
 });
 
 export const updateTransactionSchema = z.object({
@@ -42,6 +47,7 @@ export const updateTransactionSchema = z.object({
   category_id: z.coerce.number().int().positive().nullable().optional(),
   description: z.string().trim().max(500).nullable().optional(),
   date: dateOnly.optional(),
+  wallet_id: optionalId,
 }).refine(data => Object.keys(data).length > 0, {
   message: 'At least one field must be provided for update',
 });
@@ -88,12 +94,46 @@ export const updateSavingsGoalSchema = z.object({
 
 export const contributeSavingsSchema = z.object({
   amount: positiveAmount,
+  // False for money that was already set aside and should not be recorded.
+  record_transaction: z.boolean().optional().default(true),
+  date: dateOnly.optional(),
+  wallet_id: optionalId,
+  description: note,
+});
+
+export const payDebtSchema = z.object({
+  amount: positiveAmount,
+  date: dateOnly.optional(),
+  wallet_id: optionalId,
+  category_id: optionalId,
+  description: note,
+});
+
+// Category schemas (expense categories)
+const budgetGroup = z.enum(['needs', 'wants', 'tithes', 'savings', 'debt_payments']);
+
+export const createCategorySchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(50),
+  icon: z.string().trim().max(10).optional(),
+  budget_group: budgetGroup,
+});
+
+export const updateCategorySchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(50).optional(),
+  icon: z.string().trim().max(10).optional(),
+  budget_group: budgetGroup.optional(),
 });
 
 // Budget schemas
 export const createBudgetSchema = z.object({
   category_id: z.coerce.number().int().positive(),
   amount: nonNegativeAmount,
+  month: z.coerce.number().int().min(1).max(12),
+  year: z.coerce.number().int().min(2020),
+  rollover: z.boolean().optional(),
+});
+
+export const copyBudgetsSchema = z.object({
   month: z.coerce.number().int().min(1).max(12),
   year: z.coerce.number().int().min(2020),
 });
@@ -106,6 +146,7 @@ export const createBillSchema = z.object({
   due_date: dateOnly.nullable().optional(),
   category_id: z.coerce.number().int().positive().nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
+  repeat_monthly: z.boolean().optional(),
 });
 
 export const updateBillSchema = z.object({
@@ -118,6 +159,55 @@ export const updateBillSchema = z.object({
   notes: z.string().trim().max(1000).nullable().optional(),
   // With status 'pending': also delete the expense recorded when it was paid.
   remove_payment: z.boolean().optional(),
+  repeat_monthly: z.boolean().optional(),
+});
+
+export const payBillSchema = z.object({
+  create_transaction: z.boolean().optional(),
+  // What was paid and when, if not the planned amount today.
+  amount: positiveAmount.optional(),
+  date: dateOnly.optional(),
+  wallet_id: optionalId,
+  category_id: optionalId,
+  description: note,
+});
+
+// Wallets
+const openingBalance = z.coerce.number().min(-9_999_999_999).max(9_999_999_999);
+
+export const createWalletSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(50),
+  icon: z.string().trim().max(10).optional(),
+  opening_balance: openingBalance.optional(),
+});
+
+export const updateWalletSchema = createWalletSchema.partial();
+
+export const transferSchema = z.object({
+  from_wallet_id: optionalId,
+  to_wallet_id: optionalId,
+  amount: positiveAmount,
+  date: dateOnly.optional(),
+  note: z.string().trim().max(200).nullable().optional(),
+}).refine(data => (data.from_wallet_id ?? null) !== (data.to_wallet_id ?? null), {
+  message: 'Choose two different places',
+});
+
+// Money set aside by hand
+export const createReserveSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(100),
+  icon: z.string().trim().max(10).optional(),
+  amount: nonNegativeAmount,
+});
+
+export const updateReserveSchema = createReserveSchema.partial();
+
+export const spendReserveSchema = z.object({
+  amount: positiveAmount,
+  category_id: optionalId,
+  description: note,
+  date: dateOnly.optional(),
+  wallet_id: optionalId,
 });
 
 // Advisor schema

@@ -2,6 +2,8 @@ import { Request, Response } from 'express';
 import pool from '../db/connection';
 import { getToday } from '../utils/dates';
 import { userIdOf } from '../utils/user';
+import { withTransaction } from '../utils/db';
+import { applyPaymentChange, paymentEffect, reopenPaidItem } from '../services/ledger';
 
 const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
@@ -53,7 +55,9 @@ export async function getTransactions(req: Request, res: Response) {
     const { limit, offset } = parsePagination(req.query);
 
     const query = `
-      SELECT t.*, c.name as category_name, c.icon as category_icon
+      SELECT t.*, c.name as category_name, c.icon as category_icon,
+        EXISTS (SELECT 1 FROM bills_and_items b WHERE b.paid_transaction_id = t.id) AS from_bill,
+        (SELECT w.name FROM wallets w WHERE w.id = t.wallet_id) AS wallet_name
       FROM transactions t
       LEFT JOIN categories c ON t.category_id = c.id
       ${clause}
@@ -81,12 +85,12 @@ export async function getTransactions(req: Request, res: Response) {
 export async function createTransaction(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
-    const { type, amount, category_id, description, date } = req.body;
+    const { type, amount, category_id, description, date, wallet_id } = req.body;
 
     const result = await pool.query(
-      `INSERT INTO transactions (user_id, type, amount, category_id, description, date) 
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [userId, type, amount, category_id || null, description || null, date || getToday(req)]
+      `INSERT INTO transactions (user_id, type, amount, category_id, description, date, wallet_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [userId, type, amount, category_id || null, description || null, date || getToday(req), wallet_id ?? null]
     );
 
     // Fetch with category info
@@ -109,7 +113,7 @@ export async function updateTransaction(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
     const { id } = req.params;
-    const { type, amount, category_id, description, date } = req.body;
+    const { type, amount, category_id, description, date, wallet_id } = req.body;
 
     // Dynamic SET clause so partial updates work and null values can be set explicitly
     const setClauses: string[] = ['updated_at = NOW()'];
@@ -121,17 +125,42 @@ export async function updateTransaction(req: Request, res: Response) {
     if (category_id !== undefined) { setClauses.push(`category_id = $${idx++}`); params.push(category_id ?? null); }
     if (description !== undefined) { setClauses.push(`description = $${idx++}`); params.push(description ?? null); }
     if (date !== undefined) { setClauses.push(`date = $${idx++}`); params.push(date); }
+    if (wallet_id !== undefined) { setClauses.push(`wallet_id = $${idx++}`); params.push(wallet_id); }
 
     params.push(id);
     const whereClause = `AND user_id = $${idx + 1}`;
     params.push(userId);
 
-    const result = await pool.query(
-      `UPDATE transactions SET ${setClauses.join(', ')} WHERE id = $${idx} ${whereClause} RETURNING *`,
-      params
-    );
+    // The change also reaches the bill, debt or goal this entry paid.
+    const found = await withTransaction(async client => {
+      const before = (await client.query(
+        'SELECT * FROM transactions WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, userId])).rows[0];
+      if (!before) return false;
+      const after = (await client.query(
+        `UPDATE transactions SET ${setClauses.join(', ')} WHERE id = $${idx} ${whereClause} RETURNING *`,
+        params
+      )).rows[0];
 
-    if (result.rows.length === 0) {
+      if (after.type === before.type) {
+        await applyPaymentChange(client, userId, before, paymentEffect(after) - paymentEffect(before));
+        if (after.type === 'expense') {
+          await client.query(
+            `UPDATE bills_and_items SET amount = $1, category_id = $2, updated_at = NOW()
+              WHERE paid_transaction_id = $3 AND user_id = $4`,
+            [after.amount, after.category_id, before.id, userId]
+          );
+        }
+      } else {
+        // Turned from spending into income or back: it no longer pays anything.
+        await applyPaymentChange(client, userId, before, -paymentEffect(before));
+        await reopenPaidItem(client, userId, before.id);
+        await client.query(
+          'UPDATE transactions SET debt_id = NULL, savings_goal_id = NULL, reserve_id = NULL WHERE id = $1', [before.id]);
+      }
+      return true;
+    });
+
+    if (!found) {
       return res.status(404).json({ error: 'Transaction not found' });
     }
 
@@ -154,9 +183,17 @@ export async function deleteTransaction(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
     const { id } = req.params;
-    const result = await pool.query(
-      'DELETE FROM transactions WHERE id = $1 AND user_id = $2 RETURNING id', [id, userId]);
-    if (result.rows.length === 0) {
+    const found = await withTransaction(async client => {
+      const before = (await client.query(
+        'SELECT * FROM transactions WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, userId])).rows[0];
+      if (!before) return false;
+      // Before the delete, which would clear the bill's link to it.
+      await reopenPaidItem(client, userId, before.id);
+      await client.query('DELETE FROM transactions WHERE id = $1 AND user_id = $2', [id, userId]);
+      await applyPaymentChange(client, userId, before, -paymentEffect(before));
+      return true;
+    });
+    if (!found) {
       return res.status(404).json({ error: 'Transaction not found' });
     }
     res.json({ message: 'Transaction deleted', id: parseInt(id) });

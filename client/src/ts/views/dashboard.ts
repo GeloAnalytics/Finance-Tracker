@@ -5,7 +5,8 @@ import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, T
 Chart.register(BarController, BarElement, CategoryScale, LinearScale, Legend, Tooltip);
 import { api } from '../api.js';
 import { escapeHtml } from '../utils/sanitize.js';
-import { formatDate, dueState } from '../utils/date.js';
+import { formatDate, dueState, todayString } from '../utils/date.js';
+import { debtDueDate } from '../utils/budget-math.js';
 import { peso, token } from '../utils/format.js';
 import { icon, IconName } from '../icons.js';
 import type { Transaction, DashboardData } from '../types.js';
@@ -40,6 +41,34 @@ function renderHealthFactors(summary: DashboardData): string {
   `;
 }
 
+/** How much of the balance is not already spoken for, and what is holding the rest. */
+function renderReserved(summary: DashboardData): string {
+  const { reserved, free_to_spend: free } = summary;
+  const line = (label: string, note: string, amount: number, href: string) => `
+    <div class="row">
+      <span class="tile">${icon(href === '#bills' ? 'bills' : 'budget', 16)}</span>
+      <div><a class="row-title" href="${href}">${label}</a><div class="row-meta">${note}</div></div>
+      <span class="amount">${peso(amount)}</span>
+    </div>
+  `;
+  return `
+    <section class="card" aria-label="Free to spend">
+      <div class="card-head">
+        <h3>Free to spend</h3>
+        <span class="stat-value ${free < 0 ? 'negative' : 'positive'}">${peso(free)}</span>
+      </div>
+      <p class="muted">${free < 0
+        ? 'You have reserved more than is in your balance.'
+        : `Your balance less ${peso(reserved.total)} that is already spoken for.`}</p>
+      ${reserved.total > 0 ? `<div class="rows">
+        ${reserved.budgets ? line('Left in budget limits', 'This month’s limits you have not spent yet', reserved.budgets, '#budget') : ''}
+        ${reserved.bills ? line('Bills still to pay', 'Due this month and not covered by a limit', reserved.bills, '#bills') : ''}
+        ${reserved.set_aside ? line('Set aside', 'Money you put away for something', reserved.set_aside, '#budget') : ''}
+      </div>` : ''}
+    </section>
+  `;
+}
+
 function renderSummary(summary: DashboardData): string {
   // Without recent income there is nothing to score.
   const scored = summary.health_score !== null;
@@ -49,11 +78,11 @@ function renderSummary(summary: DashboardData): string {
       <div>
         <div class="label">Available balance</div>
         <div class="balance-figure">${peso(summary.total_balance)}</div>
-        ${summary.total_saved > 0 ? `<div class="label">plus ${peso(summary.total_saved)} set aside in savings and investments</div>` : ''}
+        ${summary.total_saved > 0 ? `<div class="label">plus ${peso(summary.total_saved)} in savings and investments</div>` : ''}
         <div class="balance-flows">
           <div class="in"><span class="label">Income this month</span><strong>${peso(summary.monthly_income)}</strong></div>
           <div><span class="label">Spent this month</span><strong>${peso(summary.monthly_expenses)}</strong></div>
-          <div><span class="label">Set aside this month</span><strong>${peso(summary.monthly_saved)}</strong></div>
+          <div><span class="label">Saved this month</span><strong>${peso(summary.monthly_saved)}</strong></div>
         </div>
       </div>
       <div class="health">
@@ -61,6 +90,7 @@ function renderSummary(summary: DashboardData): string {
         <div class="label">Financial health<br>${scored ? 'out of 100' : 'add recent income'}</div>
       </div>
     </section>
+    ${renderReserved(summary)}
     ${scored ? renderHealthFactors(summary) : ''}
     <section class="stat-row">
       ${stat('wallet', 'Available to budget', peso(summary.budget_income), 'Received in the last 30 days')}
@@ -71,9 +101,33 @@ function renderSummary(summary: DashboardData): string {
   `;
 }
 
+/** Debt payments due within a week, or past their day with nothing recorded. */
+function renderDueDebts(summary: DashboardData): string {
+  const today = todayString();
+  return summary.due_debts.map((debt) => {
+    const due = debtDueDate(debt.due_day, debt.paid_this_month, today);
+    const state = dueState(due, today);
+    if (!state) return '';
+    return `
+      <div class="row">
+        <span class="tile">${icon('debts', 16)}</span>
+        <div>
+          <div class="row-title">${escapeHtml(debt.name)}</div>
+          <div class="row-meta">
+            <span>Due ${formatDate(due)}</span>
+            <span class="badge badge-warning">${state === 'overdue' ? 'No payment recorded' : 'Due soon'}</span>
+          </div>
+        </div>
+        <span class="amount">${peso(debt.minimum_payment)}</span>
+      </div>
+    `;
+  }).join('');
+}
+
 function renderUpcomingBills(summary: DashboardData): string {
-  if (!summary.upcoming_bills.length) return '<div class="empty-state">No pending bills. You are all caught up.</div>';
-  return summary.upcoming_bills.map((bill) => {
+  const debts = renderDueDebts(summary);
+  if (!summary.upcoming_bills.length && !debts) return '<div class="empty-state">Nothing due. You are all caught up.</div>';
+  return debts + summary.upcoming_bills.map((bill) => {
     const state = dueState(bill.due_date);
     return `
       <div class="row">
@@ -139,7 +193,7 @@ function renderTrendChart(summary: DashboardData) {
       datasets: [
         { label: 'Income', data: data.map((t) => t.income), backgroundColor: token('--color-chart-income'), borderRadius: 6, maxBarThickness: 24 },
         { label: 'Spending', data: data.map((t) => t.expenses), backgroundColor: token('--color-navy'), borderRadius: 6, maxBarThickness: 24 },
-        { label: 'Set aside', data: data.map((t) => t.saved), backgroundColor: token('--color-royal'), borderRadius: 6, maxBarThickness: 24 },
+        { label: 'Saved', data: data.map((t) => t.saved), backgroundColor: token('--color-royal'), borderRadius: 6, maxBarThickness: 24 },
       ],
     },
     options: {
@@ -194,7 +248,7 @@ export const renderDashboard = async () => {
     </div>
     <div class="split">
       <section class="card">
-        <div class="card-head"><h3>Upcoming bills</h3><a href="#bills" class="btn btn-ghost btn-sm">View all</a></div>
+        <div class="card-head"><h3>Coming up</h3><a href="#bills" class="btn btn-ghost btn-sm">View all</a></div>
         <div id="dashboard-upcoming-bills" class="rows"><div class="empty-state">Loading…</div></div>
       </section>
       <section class="card">

@@ -4,6 +4,9 @@ import { escapeHtml } from '../utils/sanitize.js';
 import { todayString } from '../utils/date.js';
 import { icon } from '../icons.js';
 import { peso } from '../utils/format.js';
+import { openCategoryManager } from '../utils/category-manager.js';
+import { removeViewModals } from '../utils/view-modal.js';
+import { mountSetAside } from './set-aside.js';
 import type { Budget, BudgetAllocation, BudgetGroupKey, Category } from '../types.js';
 
 const GROUP_META: Record<BudgetGroupKey, { label: string; color: string }> = {
@@ -26,13 +29,17 @@ export const renderBudget = async () => {
         <h2 class="page-title">Budget</h2>
         <p class="page-subtitle">Split your income into groups, then cap each category.</p>
       </div>
-      <button type="button" class="btn btn-secondary" id="btn-configure-allocation">${icon('sliders')}Allocations</button>
+      <div class="actions">
+        <button type="button" class="btn btn-secondary" id="btn-categories">${icon('tags')}Categories</button>
+        <button type="button" class="btn btn-secondary" id="btn-configure-allocation">${icon('sliders')}Allocations</button>
+      </div>
     </div>
 
     <section class="stat-row" id="budget-stats">
       <div class="stat"><div class="stat-label">Income to budget</div><div class="stat-value" id="budget-income">…</div><div class="stat-note">Received in the last 30 days</div></div>
-      <div class="stat"><div class="stat-label">Total of limits</div><div class="stat-value" id="budget-total">…</div><div class="stat-note">This month</div></div>
+      <div class="stat"><div class="stat-label">Total of limits</div><div class="stat-value" id="budget-total">…</div><div class="stat-note">Chosen month</div></div>
       <div class="stat"><div class="stat-label">Over budget</div><div class="stat-value" id="budget-over">—</div><div class="stat-note">Categories</div></div>
+      <div class="stat"><div class="stat-label">Free to spend</div><div class="stat-value" id="budget-free">…</div><div class="stat-note" id="budget-reserved">Balance less what is reserved</div></div>
     </section>
 
     <section class="card" id="allocation-summary-card">
@@ -46,8 +53,14 @@ export const renderBudget = async () => {
 
     <section class="card">
       <div class="card-head">
-        <h3>Category limits <small id="budget-period" class="muted" style="font-weight: 500;"></small></h3>
+        <h3>Category limits</h3>
+        <div class="actions month-nav">
+          <button type="button" class="icon-btn" id="btn-prev-month" aria-label="Previous month" title="Previous month">${icon('previous')}</button>
+          <span id="budget-period" class="amount"></span>
+          <button type="button" class="icon-btn" id="btn-next-month" aria-label="Next month" title="Next month">${icon('next')}</button>
+        </div>
         <div class="actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-budget">Copy last month</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-suggest-budget">Suggest amounts</button>
           <button type="button" class="btn btn-primary btn-sm" id="btn-add-limit">${icon('add', 16)}Add limit</button>
         </div>
@@ -55,7 +68,10 @@ export const renderBudget = async () => {
       <div id="budget-suggestion" class="stat hidden" style="margin-bottom: var(--space-md); background: var(--color-paper);"></div>
       <div id="budget-list" class="rows"><div class="empty-state">Loading budgets…</div></div>
     </section>
+
+    <section class="card" id="set-aside-card"></section>
   `;
+  removeViewModals();
 
   document.getElementById('alloc-modal-overlay')?.remove();
   document.body.insertAdjacentHTML('beforeend', `
@@ -100,6 +116,10 @@ export const renderBudget = async () => {
             <label class="form-label" for="budget-limit-amount">Monthly limit (₱)</label>
             <input type="number" inputmode="decimal" class="form-input" id="budget-limit-amount" step="0.01" min="0.01" placeholder="0.00" required>
           </div>
+          <label class="check-line">
+            <input type="checkbox" id="budget-limit-rollover">
+            <span>Carry what is left over into next month</span>
+          </label>
           <div class="form-actions">
             <button type="button" class="btn btn-ghost" id="budget-limit-cancel">Cancel</button>
             <button type="submit" class="btn btn-primary" id="budget-limit-save">Save limit</button>
@@ -112,9 +132,12 @@ export const renderBudget = async () => {
   // ── State ────────────────────────────────────────────────────────────────
   let currentAllocations: BudgetAllocation[] = [];
   let currentBudgets: Budget[] = [];
-  const [year, month] = todayString().split('-').map(Number);
-  document.getElementById('budget-period')!.textContent =
-    new Date(year, month - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  let [year, month] = todayString().split('-').map(Number);
+  const showPeriod = () => {
+    document.getElementById('budget-period')!.textContent =
+      new Date(year, month - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  };
+  showPeriod();
 
   // ── Helpers ──────────────────────────────────────────────────────────────
   const fmt = peso;
@@ -163,9 +186,12 @@ export const renderBudget = async () => {
       currentBudgets = data.data ?? [];
       incomeEl.textContent = summary ? fmt(summary.budget_income) : 'N/A';
       totalEl.textContent = fmt(data.total_budget ?? 0);
+      document.getElementById('budget-free')!.textContent = summary ? fmt(summary.free_to_spend) : 'N/A';
+      document.getElementById('budget-reserved')!.textContent =
+        summary ? `${fmt(summary.reserved.total)} is reserved` : 'Balance less what is reserved';
 
       if (currentBudgets.length === 0) {
-        list.innerHTML = '<div class="empty-state">No limits set for this month. Use “Add limit” to create one.</div>';
+        list.innerHTML = '<div class="empty-state">No limits for this month. Use “Add limit”, or “Copy last month”.</div>';
         overEl.textContent = '—';
         return;
       }
@@ -173,8 +199,10 @@ export const renderBudget = async () => {
       let overCount = 0;
       list.innerHTML = currentBudgets.map((b: Budget) => {
         const spent = b.spent ?? 0;
-        const percent = b.amount > 0 ? Math.min(100, (spent / b.amount) * 100) : spent > 0 ? 100 : 0;
-        const over = spent > b.amount;
+        const carried = b.carried ?? 0;
+        const available = b.amount + carried;
+        const percent = available > 0 ? Math.min(100, (spent / available) * 100) : spent > 0 ? 100 : 0;
+        const over = spent > available + 0.005;
         if (over) overCount++;
         const group = b.budget_group as BudgetGroupKey | null;
         const groupLabel = group ? (GROUP_META[group]?.label ?? group) : '';
@@ -183,12 +211,17 @@ export const renderBudget = async () => {
             <div class="meter-head">
               <div>
                 <div class="row-title">${escapeHtml(b.category_icon ?? '')} ${escapeHtml(b.category_name)} ${over ? '<span class="badge badge-negative">Over budget</span>' : ''}</div>
-                <div class="row-meta">${escapeHtml(groupLabel)}</div>
+                <div class="row-meta">
+                  <span>${escapeHtml(groupLabel)}</span>
+                  <span>${fmt(Math.max(available - spent, 0))} left</span>
+                  ${carried > 0 ? `<span>includes ${fmt(carried)} carried over</span>` : ''}
+                  ${b.rollover ? '<span>carries forward</span>' : ''}
+                </div>
               </div>
               <div class="row-end">
-                <span class="amount ${over ? 'negative' : ''}">${fmt(spent)} <span class="muted">of ${fmt(b.amount)}</span></span>
-                <button type="button" class="icon-btn btn-edit-limit" data-id="${b.id}" aria-label="Edit limit" title="Edit">${icon('edit')}</button>
-                <button type="button" class="icon-btn danger btn-delete-limit" data-id="${b.id}" aria-label="Delete limit" title="Delete">${icon('trash')}</button>
+                <span class="amount ${over ? 'negative' : ''}">${fmt(spent)} <span class="muted">of ${fmt(available)}</span></span>
+                <button type="button" class="icon-btn btn-edit-limit" data-category="${b.category_id}" aria-label="Edit limit" title="Edit">${icon('edit')}</button>
+                ${b.id === null ? '' : `<button type="button" class="icon-btn danger btn-delete-limit" data-id="${b.id}" aria-label="Delete limit" title="Delete">${icon('trash')}</button>`}
               </div>
             </div>
             <div class="progress"><span class="${over ? 'over' : ''}" style="width:${percent}%;"></span></div>
@@ -200,7 +233,7 @@ export const renderBudget = async () => {
 
       list.querySelectorAll<HTMLButtonElement>('.btn-edit-limit').forEach(btn => {
         btn.addEventListener('click', () => {
-          const budget = currentBudgets.find(b => b.id === Number(btn.dataset.id));
+          const budget = currentBudgets.find(b => b.category_id === Number(btn.dataset.category));
           if (budget) openLimitModal(budget);
         });
       });
@@ -227,6 +260,7 @@ export const renderBudget = async () => {
   const limitCategory = document.getElementById('budget-limit-category') as HTMLSelectElement;
   const limitAmount = document.getElementById('budget-limit-amount') as HTMLInputElement;
   const limitSave = document.getElementById('budget-limit-save') as HTMLButtonElement;
+  const limitRollover = document.getElementById('budget-limit-rollover') as HTMLInputElement;
 
   const openLimitModal = async (budget?: Budget) => {
     try {
@@ -242,7 +276,8 @@ export const renderBudget = async () => {
     document.getElementById('budget-limit-title')!.textContent = budget ? 'Edit limit' : 'Add limit';
     limitCategory.value = budget ? String(budget.category_id) : '';
     limitCategory.disabled = !!budget;
-    limitAmount.value = budget ? String(budget.amount) : '';
+    limitAmount.value = budget && budget.id !== null ? String(budget.amount) : '';
+    limitRollover.checked = !!budget?.rollover;
     limitModal.classList.remove('hidden');
     (budget ? limitAmount : limitCategory).focus();
   };
@@ -264,7 +299,7 @@ export const renderBudget = async () => {
     limitSave.disabled = true;
     try {
       // The server upserts on (category, month, year), so this also edits.
-      await api.createBudget({ category_id: categoryId, amount, month, year });
+      await api.createBudget({ category_id: categoryId, amount, month, year, rollover: limitRollover.checked });
       closeLimitModal();
       showToast('Limit saved', 'success');
       await loadBudgets();
@@ -274,6 +309,30 @@ export const renderBudget = async () => {
       limitSave.disabled = false;
     }
   });
+
+  // ── Month and set-aside money ────────────────────────────────────────────
+  const changeMonth = (step: number) => {
+    const target = new Date(year, month - 1 + step, 1);
+    year = target.getFullYear();
+    month = target.getMonth() + 1;
+    showPeriod();
+    suggestionEl().classList.add('hidden');
+    void loadBudgets();
+  };
+  document.getElementById('btn-prev-month')?.addEventListener('click', () => changeMonth(-1));
+  document.getElementById('btn-next-month')?.addEventListener('click', () => changeMonth(1));
+
+  document.getElementById('btn-copy-budget')?.addEventListener('click', async () => {
+    try {
+      const { copied } = await api.copyBudgets(month, year);
+      showToast(copied ? `Copied ${copied} limit${copied === 1 ? '' : 's'}` : 'Nothing to copy from an earlier month', copied ? 'success' : 'info');
+      await loadBudgets();
+    } catch {
+      showToast('Failed to copy limits', 'error');
+    }
+  });
+
+  const setAside = mountSetAside(document.getElementById('set-aside-card')!, () => void loadBudgets());
 
   // ── Allocation Config Modal ──────────────────────────────────────────────
   let selectedGroups: Set<BudgetGroupKey> = new Set();
@@ -353,6 +412,13 @@ export const renderBudget = async () => {
     el.style.color = Math.abs(sum - 100) < 0.1 ? 'var(--color-positive)' : 'var(--color-negative)';
   };
 
+  document.getElementById('btn-categories')?.addEventListener('click', () => {
+    openCategoryManager(() => {
+      suggestionEl().classList.add('hidden'); // its category names are now stale
+      void loadBudgets();
+    });
+  });
+
   // Wire up modal buttons
   document.getElementById('btn-configure-allocation')?.addEventListener('click', openModal);
   document.getElementById('alloc-modal-close')?.addEventListener('click', closeAllocModal);
@@ -429,5 +495,5 @@ export const renderBudget = async () => {
     }
   });
 
-  await Promise.all([loadAllocation(), loadBudgets()]);
+  await Promise.all([loadAllocation(), loadBudgets(), setAside.load()]);
 };
