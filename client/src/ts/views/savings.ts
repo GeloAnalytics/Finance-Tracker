@@ -3,6 +3,7 @@ import { showToast } from '../main.js';
 import { escapeHtml } from '../utils/sanitize.js';
 import { parseDate } from '../utils/date.js';
 import { icon } from '../icons.js';
+import { fillWalletSelect, walletField, walletValue } from '../utils/wallet-select.js';
 import { peso } from '../utils/format.js';
 import type { SavingsGoal } from '../types.js';
 import { monthsToReachGoal, projectedCompletionDate, requiredMonthlyContribution } from '../utils/savings-calc.js';
@@ -80,6 +81,14 @@ export const renderSavings = async () => {
             <label class="form-label" for="contribute-amount">Amount (₱)</label>
             <input type="number" inputmode="decimal" id="contribute-amount" class="form-input" step="0.01" min="0.01" placeholder="0.00" required>
           </div>
+          <div>
+            <label class="check-line">
+              <input type="checkbox" id="contribute-record" checked>
+              <span id="contribute-record-label">Record it in Transactions as money saved</span>
+            </label>
+            <span class="form-hint" id="contribute-record-hint">Untick for money you had already saved.</span>
+          </div>
+          ${walletField('contribute-wallet', 'Wallet')}
           <div class="form-actions">
             <button type="button" class="btn btn-ghost" id="btn-cancel-contribute-modal">Cancel</button>
             <button type="submit" class="btn btn-primary" id="btn-save-contribute">Add contribution</button>
@@ -121,16 +130,31 @@ export const renderSavings = async () => {
   let goalsCache: SavingsGoal[] = [];
   let editingGoalId: number | null = null;
   let contributingGoalId: number | null = null;
+  let withdrawing = false;
 
   // ── Contribute Modal Logic ──────────────────────────────────────────────────
   const contributeModal = document.getElementById('savings-contribute-modal');
 
-  const openContributeModal = (goalId: number, goalName: string) => {
+  const contributeWallet = () => document.getElementById('contribute-wallet') as HTMLSelectElement;
+
+  const openContributeModal = (goalId: number, goalName: string, withdraw = false, held = 0) => {
     contributingGoalId = goalId;
+    withdrawing = withdraw;
     const title = document.getElementById('contribute-modal-title');
     const amountInput = document.getElementById('contribute-amount') as HTMLInputElement;
-    if (title) title.textContent = `Contribute to: ${goalName}`;
-    if (amountInput) { amountInput.value = ''; }
+    if (title) title.textContent = withdraw ? `Take out of: ${goalName}` : `Contribute to: ${goalName}`;
+    if (amountInput) {
+      amountInput.value = '';
+      amountInput.max = withdraw ? String(held) : '';
+    }
+    document.getElementById('contribute-record-label')!.textContent = withdraw
+      ? 'Record it in Transactions as money coming back'
+      : 'Record it in Transactions as money saved';
+    document.getElementById('contribute-record-hint')!.textContent = withdraw
+      ? 'Untick to only correct the amount in the goal.'
+      : 'Untick for money you had already saved.';
+    document.getElementById('btn-save-contribute')!.textContent = withdraw ? 'Withdraw' : 'Add contribution';
+    void fillWalletSelect(contributeWallet());
     contributeModal?.classList.remove('hidden');
     amountInput?.focus();
   };
@@ -155,15 +179,22 @@ export const renderSavings = async () => {
     submitBtn.disabled = true;
     submitBtn.textContent = 'Saving...';
     try {
-      await api.contributeSavings(contributingGoalId, num);
-      showToast('Contribution added! 🎉', 'success');
+      const record = (document.getElementById('contribute-record') as HTMLInputElement).checked;
+      const details = { wallet_id: walletValue(contributeWallet()) };
+      if (withdrawing) {
+        await api.withdrawSavings(contributingGoalId, num, record, details);
+        showToast('Taken out of the goal', 'success');
+      } else {
+        await api.contributeSavings(contributingGoalId, num, record, details);
+        showToast('Contribution added! 🎉', 'success');
+      }
       closeContributeModal();
       loadSavings();
-    } catch {
-      showToast('Failed to add contribution', 'error');
+    } catch (err: any) {
+      showToast(err.message || 'Failed to save', 'error');
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = 'Add Contribution';
+      submitBtn.textContent = withdrawing ? 'Withdraw' : 'Add contribution';
     }
   });
 
@@ -202,6 +233,7 @@ export const renderSavings = async () => {
             <div class="card-head" style="margin: 0;">
               <div class="actions">
                 <button type="button" class="btn btn-primary btn-sm btn-contribute" data-id="${g.id}">Contribute</button>
+                ${current > 0 ? `<button type="button" class="btn btn-secondary btn-sm btn-withdraw" data-id="${g.id}">Withdraw</button>` : ''}
                 <button type="button" class="btn btn-secondary btn-sm btn-goal-calc" data-id="${g.id}" data-name="${escapeHtml(g.name)}" data-current="${current}" data-target="${target}">Plan</button>
               </div>
               <div class="row-end">
@@ -228,6 +260,13 @@ export const renderSavings = async () => {
           const id = Number((e.currentTarget as HTMLButtonElement).dataset.id);
           const goal = goalsCache.find(g => g.id === id);
           if (goal) openContributeModal(goal.id, goal.name);
+        });
+      });
+
+      document.querySelectorAll<HTMLButtonElement>('.btn-withdraw').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const goal = goalsCache.find(g => g.id === Number(btn.dataset.id));
+          if (goal) openContributeModal(goal.id, goal.name, true, goal.current_amount);
         });
       });
 

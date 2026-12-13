@@ -37,10 +37,11 @@ registerRoute('debts', lazyPage(() => import('./views/debts.js').then((m) => m.r
 registerRoute('savings', lazyPage(() => import('./views/savings.js').then((m) => m.renderSavings)));
 registerRoute('advisor', lazyPage(() => import('./views/advisor.js').then((m) => m.renderAdvisor)));
 registerRoute('bills', lazyPage(() => import('./views/bills.js').then((m) => m.renderBills)));
+registerRoute('wallets', lazyPage(() => import('./views/wallets.js').then((m) => m.renderWallets)));
 registerRoute('account', lazyPage(() => import('./views/account.js').then((m) => m.renderAccount)));
 for (const { route, load } of MODULE_ROUTES) registerRoute(route, lazyPage(load));
 
-const MORE_PAGES = ['bills', 'debts', 'savings', 'advisor', 'account', ...MODULE_ROUTES.map((m) => m.route)];
+const MORE_PAGES = ['bills', 'debts', 'savings', 'wallets', 'advisor', 'account', ...MODULE_ROUTES.map((m) => m.route)];
 
 // The bottom tab bar's "More" sheet.
 const setupMoreSheet = () => {

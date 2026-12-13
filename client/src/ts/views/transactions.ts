@@ -6,6 +6,8 @@ import { transactionsToCsv } from '../utils/csv.js';
 import { saveTextFile } from '../platform.js';
 import { icon } from '../icons.js';
 import { peso } from '../utils/format.js';
+import { openCategoryManager } from '../utils/category-manager.js';
+import { fillWalletSelect, walletField, walletValue } from '../utils/wallet-select.js';
 import type { Transaction, Category } from '../types.js';
 
 export const renderTransactions = async () => {
@@ -19,6 +21,7 @@ export const renderTransactions = async () => {
         <p class="page-subtitle">Everything coming in and going out.</p>
       </div>
       <div class="actions">
+        <button type="button" class="btn btn-secondary" id="btn-categories">${icon('tags')}Categories</button>
         <button type="button" class="btn btn-secondary" id="btn-export-csv">${icon('download')}Export CSV</button>
         <button type="button" class="btn btn-primary" id="btn-new-tx">${icon('add')}Add transaction</button>
       </div>
@@ -31,6 +34,9 @@ export const renderTransactions = async () => {
           <option value="">All types</option>
           <option value="income">Income</option>
           <option value="expense">Expense</option>
+        </select>
+        <select class="form-select" id="tx-filter-category" aria-label="Category">
+          <option value="">All categories</option>
         </select>
         <select class="form-select" id="tx-filter-date" aria-label="Period">
           <option value="">All time</option>
@@ -80,6 +86,11 @@ export const renderTransactions = async () => {
               <input type="date" class="form-input" id="tx-date" required>
             </div>
           </div>
+          <div class="form-group hidden" id="tx-pays-group">
+            <label class="form-label" for="tx-pays">This pays for (optional)</label>
+            <select class="form-select" id="tx-pays"></select>
+            <span class="form-hint">Marks the bill paid, lowers the debt, or updates the goal.</span>
+          </div>
           <div class="form-group">
             <label class="form-label" for="tx-category">Category</label>
             <select class="form-select" id="tx-category" required>
@@ -90,6 +101,8 @@ export const renderTransactions = async () => {
             <label class="form-label" for="tx-description">Description</label>
             <input type="text" class="form-input" id="tx-description" placeholder="e.g. Monthly salary, groceries" required>
           </div>
+          ${walletField('tx-wallet')}
+          <span class="form-hint hidden" id="tx-linked-hint"></span>
           <div class="form-actions">
             <button type="button" class="btn btn-ghost" id="btn-cancel-modal">Cancel</button>
             <button type="submit" class="btn btn-primary" id="btn-save-tx">Save transaction</button>
@@ -112,6 +125,7 @@ export const renderTransactions = async () => {
     const searchInput = document.getElementById('tx-search') as HTMLInputElement | null;
     const typeSelect = document.getElementById('tx-filter-type') as HTMLSelectElement | null;
     const dateSelect = document.getElementById('tx-filter-date') as HTMLSelectElement | null;
+    const categoryFilter = document.getElementById('tx-filter-category') as HTMLSelectElement | null;
 
     const search = searchInput?.value.trim() || undefined;
     const type = typeSelect?.value || undefined;
@@ -120,6 +134,7 @@ export const renderTransactions = async () => {
     return {
       search,
       type,
+      category_id: categoryFilter?.value || undefined,
       from: range.from,
       to: range.to,
       limit: String(limit),
@@ -179,7 +194,10 @@ export const renderTransactions = async () => {
             <span class="tile">${escapeHtml(t.category_icon || '•')}</span>
             <div>
               <div class="row-title">${escapeHtml(t.description ?? '—')}</div>
-              <div class="row-meta"><span>${escapeHtml(t.category_name || 'Uncategorized')}</span></div>
+              <div class="row-meta">
+                <span>${escapeHtml(t.category_name || 'Uncategorized')}</span>
+                ${t.wallet_name ? `<span>${escapeHtml(t.wallet_name)}</span>` : ''}
+              </div>
             </div>
             <div class="row-end">
               <span class="amount ${t.type === 'income' ? 'positive' : ''}">${t.type === 'income' ? '+' : '−'}${peso(t.amount)}</span>
@@ -205,7 +223,13 @@ export const renderTransactions = async () => {
       document.querySelectorAll('.delete-tx').forEach(btn => {
         btn.addEventListener('click', async (e) => {
           const id = (e.currentTarget as HTMLButtonElement).dataset.id;
-          if (id && confirm('Delete this transaction?')) {
+          const tx = currentTransactions.find(t => t.id === Number(id));
+          const effect = tx?.from_bill ? ' The bill it paid will be marked as unpaid again.'
+            : tx?.debt_id ? ' The amount will be added back to the debt.'
+            : tx?.savings_goal_id ? (tx.type === 'expense' ? ' The amount will be taken out of the savings goal.' : ' The amount will be put back into the savings goal.')
+            : tx?.reserve_id ? ' The amount will be set aside again.'
+            : '';
+          if (id && confirm(`Delete this transaction?${effect}`)) {
             try {
               await api.deleteTransaction(Number(id));
               showToast('Transaction deleted', 'success');
@@ -226,6 +250,14 @@ export const renderTransactions = async () => {
     try {
       categoriesCache = await api.getCategories();
       populateCategoryDropdown(categoriesCache);
+      const filter = document.getElementById('tx-filter-category') as HTMLSelectElement | null;
+      if (filter) {
+        const chosen = filter.value;
+        filter.innerHTML = '<option value="">All categories</option>' + categoriesCache
+          .map((c) => `<option value="${c.id}">${c.icon ? escapeHtml(c.icon) + ' ' : ''}${escapeHtml(c.name)}</option>`)
+          .join('');
+        filter.value = categoriesCache.some((c) => String(c.id) === chosen) ? chosen : '';
+      }
     } catch (err) {
       console.error(err);
     }
@@ -244,6 +276,13 @@ export const renderTransactions = async () => {
       filtered.map((c: Category) => `<option value="${c.id}">${c.icon ? escapeHtml(c.icon) + ' ' : ''}${escapeHtml(c.name)}</option>`).join('');
   };
 
+  document.getElementById('btn-categories')?.addEventListener('click', () => {
+    openCategoryManager(() => {
+      void loadCategories();
+      void loadTransactions();
+    });
+  });
+
   // Wire search and filter inputs
   const searchInput = document.getElementById('tx-search');
   searchInput?.addEventListener('input', () => {
@@ -255,6 +294,11 @@ export const renderTransactions = async () => {
   });
 
   document.getElementById('tx-filter-type')?.addEventListener('change', () => {
+    offset = 0;
+    loadTransactions();
+  });
+
+  document.getElementById('tx-filter-category')?.addEventListener('change', () => {
     offset = 0;
     loadTransactions();
   });
@@ -285,8 +329,72 @@ export const renderTransactions = async () => {
   const saveBtn = document.getElementById('btn-save-tx');
   const typeSelect = document.getElementById('tx-type') as HTMLSelectElement | null;
 
+  const walletSelect = document.getElementById('tx-wallet') as HTMLSelectElement;
+  const paysSelect = document.getElementById('tx-pays') as HTMLSelectElement;
+  const paysGroup = document.getElementById('tx-pays-group')!;
+  const linkedHint = document.getElementById('tx-linked-hint')!;
+
+  // What a new expense can pay, keyed by the option value ("bill:3").
+  interface Payable { group: string; name: string; amount?: number; category_id?: number | null }
+  let payables = new Map<string, Payable>();
+
+  /** A payment can be left without a category; the thing it pays supplies one. */
+  const setCategoryNeeded = (needed: boolean) => {
+    const select = document.getElementById('tx-category') as HTMLSelectElement;
+    select.required = needed;
+  };
+
+  const loadPayables = async () => {
+    paysSelect.innerHTML = '';
+    paysGroup.classList.add('hidden');
+    try {
+      const [bills, debts, savings, reserves] = await Promise.all([
+        api.getBills(), api.getDebts(), api.getSavings(), api.getReserves(),
+      ]);
+      payables = new Map<string, Payable>([
+        ...bills.data.filter((b) => b.status === 'pending').map((b): [string, Payable] => [
+          `bill:${b.id}`, { group: 'Bills and things to buy', name: b.name, amount: b.amount, category_id: b.category_id }]),
+        ...(debts.data ?? []).filter((d) => d.current_balance > 0).map((d): [string, Payable] => [
+          `debt:${d.id}`, { group: 'Debts', name: d.name, amount: Math.min(d.minimum_payment, d.current_balance) }]),
+        ...(savings.data ?? []).map((g): [string, Payable] => [`goal:${g.id}`, { group: 'Savings goals', name: g.name }]),
+        ...reserves.data.filter((r) => r.amount > 0).map((r): [string, Payable] => [
+          `reserve:${r.id}`, { group: 'Set aside', name: r.name }]),
+      ]);
+      const groups = [...new Set([...payables.values()].map((v) => v.group))];
+      paysSelect.innerHTML = '<option value="">Nothing in particular</option>' + groups.map((group) => `
+        <optgroup label="${escapeHtml(group)}">
+          ${[...payables].filter(([, v]) => v.group === group)
+            .map(([key, v]) => `<option value="${key}">${escapeHtml(v.name)}</option>`).join('')}
+        </optgroup>
+      `).join('');
+      // The dialog may have been switched to income or an edit meanwhile.
+      const relevant = editingTxId === null && typeSelect?.value === 'expense' && payables.size > 0;
+      paysGroup.classList.toggle('hidden', !relevant);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  paysSelect.addEventListener('change', () => {
+    const chosen = payables.get(paysSelect.value);
+    const amount = document.getElementById('tx-amount') as HTMLInputElement;
+    const description = document.getElementById('tx-description') as HTMLInputElement;
+    const category = document.getElementById('tx-category') as HTMLSelectElement;
+    setCategoryNeeded(!chosen);
+    // A goal's payments are always filed under Savings.
+    category.disabled = paysSelect.value.startsWith('goal:');
+    if (!chosen) return;
+    if (chosen.amount) amount.value = String(chosen.amount);
+    description.value = chosen.name;
+    if (chosen.category_id) category.value = String(chosen.category_id);
+  });
+
   typeSelect?.addEventListener('change', () => {
     populateCategoryDropdown(categoriesCache, typeSelect.value as 'income' | 'expense');
+    paysSelect.value = '';
+    setCategoryNeeded(true);
+    (document.getElementById('tx-category') as HTMLSelectElement).disabled = false;
+    paysGroup.classList.toggle('hidden', editingTxId !== null || typeSelect.value !== 'expense' || !payables.size);
   });
 
   const openModal = (tx?: Transaction) => {
@@ -302,12 +410,30 @@ export const renderTransactions = async () => {
     const categorySelect = document.getElementById('tx-category') as HTMLSelectElement;
     const descInput = document.getElementById('tx-description') as HTMLInputElement;
 
+    const linkedTo = !tx ? '' : tx.from_bill ? 'a bill' : tx.debt_id ? 'a debt'
+      : tx.savings_goal_id ? 'a savings goal' : tx.reserve_id ? 'set-aside money' : '';
+    // Switching a payment between income and expense would cut it loose.
+    typeInput.disabled = !!linkedTo;
+    linkedHint.textContent = linkedTo ? `Linked to ${linkedTo}. Changing the amount updates it too.` : '';
+    linkedHint.classList.toggle('hidden', !linkedTo);
+    categorySelect.disabled = false;
+    setCategoryNeeded(!linkedTo);
+    paysGroup.classList.add('hidden');
+    paysSelect.value = '';
+    void fillWalletSelect(walletSelect, tx ? tx.wallet_id ?? null : undefined);
+    if (!tx) void loadPayables();
+
     if (tx) {
       typeInput.value = tx.type;
       populateCategoryDropdown(categoriesCache, tx.type);
       dateInput.value = tx.date ? tx.date.substring(0, 10) : todayString();
       amountInput.value = String(tx.amount);
-      categorySelect.value = tx.category_id ? String(tx.category_id) : '';
+      // A payment can sit in a category the list for its type does not offer.
+      const id = tx.category_id;
+      if (id && !categorySelect.querySelector(`option[value="${id}"]`)) {
+        categorySelect.add(new Option(tx.category_name ?? 'Current category', String(id)));
+      }
+      categorySelect.value = id ? String(id) : '';
       descInput.value = tx.description || '';
     } else {
       typeInput.value = 'expense';
@@ -343,7 +469,9 @@ export const renderTransactions = async () => {
 
     if (typeRaw !== 'income' && typeRaw !== 'expense') { showToast('Invalid transaction type', 'error'); return; }
     if (isNaN(amountVal) || amountVal <= 0) { showToast('Amount must be greater than ₱0', 'error'); return; }
-    if (!catVal) { showToast('Please select a category', 'error'); return; }
+    const paying = editingTxId === null && typeRaw === 'expense' ? paysSelect.value : '';
+    const required = (document.getElementById('tx-category') as HTMLSelectElement).required;
+    if (!catVal && required) { showToast('Please select a category', 'error'); return; }
     if (!descVal) { showToast('Please enter a description', 'error'); return; }
     if (!dateVal) { showToast('Please select a date', 'error'); return; }
 
@@ -352,23 +480,37 @@ export const renderTransactions = async () => {
     submitBtn.textContent = 'Saving...';
 
     try {
+      const categoryId = catVal ? parseInt(catVal) : undefined;
+      const wallet = walletValue(walletSelect);
+      const record = {
+        type: typeRaw as 'income' | 'expense',
+        date: dateVal,
+        amount: amountVal,
+        category_id: categoryId ?? null,
+        description: descVal,
+        wallet_id: wallet,
+      };
+      const details = { date: dateVal, wallet_id: wallet, category_id: categoryId, description: descVal };
+      const [kind, targetId] = paying.split(':');
+      const target = Number(targetId);
+
       if (editingTxId !== null) {
-        await api.updateTransaction(editingTxId, {
-          type: typeRaw,
-          date: dateVal,
-          amount: amountVal,
-          category_id: parseInt(catVal),
-          description: descVal,
-        });
+        await api.updateTransaction(editingTxId, record);
         showToast('Transaction updated successfully!', 'success');
+      } else if (kind === 'bill') {
+        await api.payOrBuyItem(target, true, { ...details, amount: amountVal });
+        showToast('Added, and the bill is marked as paid', 'success');
+      } else if (kind === 'debt') {
+        await api.payDebt(target, amountVal, details);
+        showToast('Added, and the debt is lowered', 'success');
+      } else if (kind === 'goal') {
+        await api.contributeSavings(target, amountVal, true, details);
+        showToast('Added to the savings goal', 'success');
+      } else if (kind === 'reserve') {
+        await api.spendReserve(target, amountVal, details);
+        showToast('Added from your set-aside money', 'success');
       } else {
-        await api.createTransaction({
-          type: typeRaw,
-          date: dateVal,
-          amount: amountVal,
-          category_id: parseInt(catVal),
-          description: descVal,
-        });
+        await api.createTransaction(record);
         showToast('Transaction added successfully!', 'success');
       }
       closeModal();

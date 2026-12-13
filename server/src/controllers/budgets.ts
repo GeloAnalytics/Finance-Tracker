@@ -2,6 +2,8 @@ import { Request, Response } from 'express';
 import pool from '../db/connection';
 import { getToday, monthYearOf } from '../utils/dates';
 import { userIdOf } from '../utils/user';
+import { ensureUserCategories } from '../services/categories';
+import { loadCategoryStates } from '../services/reserved';
 
 export const ALLOWED_BUDGET_GROUPS = ['needs', 'wants', 'tithes', 'savings', 'debt_payments'] as const;
 
@@ -126,28 +128,25 @@ export async function getBudgets(req: Request, res: Response) {
     // Get user custom or default allocations
     const allocations = await fetchUserAllocations(userId);
 
-    // Get budgets with spent amounts
-    const result = await pool.query(`
-      SELECT 
-        b.id, b.category_id, b.amount, b.month, b.year,
-        c.name as category_name, c.icon as category_icon, c.budget_group,
-        COALESCE(spent.total, 0) as spent
-      FROM budgets b
-      JOIN categories c ON b.category_id = c.id
-      LEFT JOIN (
-        SELECT category_id, SUM(amount) as total
-        FROM transactions
-        WHERE type = 'expense'
-          AND user_id = $3
-          AND EXTRACT(MONTH FROM date) = $1
-          AND EXTRACT(YEAR FROM date) = $2
-        GROUP BY category_id
-      ) spent ON b.category_id = spent.category_id
-      WHERE b.user_id = $3 AND b.month = $1 AND b.year = $2
-      ORDER BY c.budget_group, c.name
-    `, [month, year, userId]);
+    // Each category's limit, what carried over to it, and what was spent.
+    const states = await loadCategoryStates(userId, month, year);
+    const details = await pool.query(
+      `SELECT c.id AS category_id, c.name AS category_name, c.icon AS category_icon, c.budget_group, b.id
+         FROM categories c
+         LEFT JOIN budgets b ON b.category_id = c.id AND b.user_id = $3 AND b.month = $1 AND b.year = $2
+        WHERE c.id = ANY($4::int[])
+        ORDER BY c.budget_group, c.name`,
+      [month, year, userId, states.map(s => s.category_id)]
+    );
+    const rows = details.rows.map((d: any) => {
+      const state = states.find(s => s.category_id === d.category_id)!;
+      return {
+        ...d, month, year,
+        amount: state.amount, carried: state.carried, spent: state.spent, rollover: state.rollover,
+      };
+    });
 
-    const totalBudget = result.rows.reduce((sum: number, b: any) => sum + parseFloat(b.amount), 0);
+    const totalBudget = rows.reduce((sum: number, b: any) => sum + b.amount, 0);
 
     // Dynamic group rollups based on user allocations
     const groupsSummary: Record<string, { budget: number; spent: number; target_pct: number }> = {};
@@ -160,7 +159,7 @@ export async function getBudgets(req: Request, res: Response) {
       };
     });
 
-    result.rows.forEach((b: any) => {
+    rows.forEach((b: any) => {
       let gKey = b.budget_group as string;
       if (gKey && !groupsSummary[gKey]) gKey = GROUP_FALLBACK[gKey];
       if (gKey && groupsSummary[gKey]) {
@@ -170,7 +169,7 @@ export async function getBudgets(req: Request, res: Response) {
     });
 
     res.json({
-      data: result.rows,
+      data: rows,
       month,
       year,
       total_budget: totalBudget,
@@ -187,15 +186,15 @@ export async function getBudgets(req: Request, res: Response) {
 export async function createBudget(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
-    const { category_id, amount, month, year } = req.body;
+    const { category_id, amount, month, year, rollover } = req.body;
 
     const result = await pool.query(`
-      INSERT INTO budgets (user_id, category_id, amount, month, year)
-      VALUES ($1, $2, $3, $4, $5)
+      INSERT INTO budgets (user_id, category_id, amount, month, year, rollover)
+      VALUES ($1, $2, $3, $4, $5, COALESCE($6::boolean, FALSE))
       ON CONFLICT (user_id, category_id, month, year)
-      DO UPDATE SET amount = $3, updated_at = NOW()
+      DO UPDATE SET amount = $3, rollover = COALESCE($6::boolean, budgets.rollover), updated_at = NOW()
       RETURNING *
-    `, [userId, category_id, amount, month, year]);
+    `, [userId, category_id, amount, month, year, rollover ?? null]);
 
     const full = await pool.query(`
       SELECT b.*, c.name as category_name, c.icon as category_icon, c.budget_group
@@ -207,6 +206,28 @@ export async function createBudget(req: Request, res: Response) {
   } catch (err: any) {
     console.error('Error creating budget:', err.message);
     res.status(500).json({ error: 'Failed to create budget' });
+  }
+}
+
+// POST /api/budgets/copy: give this month the limits of the latest earlier one.
+// Limits already set for this month are kept.
+export async function copyBudgets(req: Request, res: Response) {
+  try {
+    const userId = userIdOf(req);
+    const { month, year } = req.body;
+    const result = await pool.query(
+      `INSERT INTO budgets (user_id, category_id, amount, month, year, rollover)
+       SELECT user_id, category_id, amount, $2::int, $3::int, rollover FROM budgets
+        WHERE user_id = $1 AND year * 12 + month =
+          (SELECT MAX(year * 12 + month) FROM budgets WHERE user_id = $1 AND year * 12 + month < $3::int * 12 + $2::int)
+       ON CONFLICT (user_id, category_id, month, year) DO NOTHING
+       RETURNING id`,
+      [userId, month, year]
+    );
+    res.json({ copied: result.rows.length });
+  } catch (err: any) {
+    console.error('Error copying budgets:', err.message);
+    res.status(500).json({ error: 'Failed to copy the limits' });
   }
 }
 
@@ -252,12 +273,13 @@ export async function suggestBudgets(req: Request, res: Response) {
       };
     });
 
+    await ensureUserCategories(userId);
     const categories = await pool.query(`
       SELECT id, name, icon, budget_group 
       FROM categories 
-      WHERE type = 'expense' AND budget_group IS NOT NULL
+      WHERE type = 'expense' AND budget_group IS NOT NULL AND user_id = $1
       ORDER BY budget_group, name
-    `);
+    `, [userId]);
 
     res.json({
       total_income: income,

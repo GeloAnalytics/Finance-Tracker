@@ -54,7 +54,7 @@ describe('input validation', () => {
       .send({ type: 'expense', amount: '10.50', category_id: 1, description: 'coffee' });
 
     expect(res.status).toBe(201);
-    const [, insertParams] = queryMock.mock.calls[0];
+    const [, insertParams] = queryMock.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO transactions'))!;
     const amountParam = insertParams.find((p: any) => typeof p === 'number' && p === 10.5);
     expect(amountParam).toBe(10.5);
     expect(typeof amountParam).toBe('number');

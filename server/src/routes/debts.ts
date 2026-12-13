@@ -1,7 +1,9 @@
 import { Router } from 'express';
-import { getDebts, createDebt, updateDebt, deleteDebt, getPayoffPlan } from '../controllers/debts';
+import { getDebts, createDebt, updateDebt, deleteDebt, getPayoffPlan, payDebt } from '../controllers/debts';
 import { validateBody } from '../middleware/validate';
-import { createDebtSchema, updateDebtSchema } from '../validation/schemas';
+import { requireOwnCategory } from '../middleware/category';
+import { requireOwnWallet } from '../middleware/wallet';
+import { createDebtSchema, updateDebtSchema, payDebtSchema } from '../validation/schemas';
 
 const router = Router();
 
@@ -11,5 +13,6 @@ router.get('/', getDebts);
 router.post('/', validateBody(createDebtSchema), createDebt);
 router.put('/:id', validateBody(updateDebtSchema), updateDebt);
 router.delete('/:id', deleteDebt);
+router.post('/:id/pay', validateBody(payDebtSchema), requireOwnCategory, requireOwnWallet, payDebt);
 
 export default router;

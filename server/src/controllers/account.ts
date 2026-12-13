@@ -8,6 +8,10 @@ import { userIdOf } from '../utils/user';
 // Every table holding one account's rows, in the order an export lists them.
 // Names are constants, never input, so they are safe to put into SQL.
 const EXPORT_TABLES = [
+  'categories',
+  'wallets',
+  'wallet_transfers',
+  'reserves',
   'transactions',
   'budgets',
   'user_budget_allocations',

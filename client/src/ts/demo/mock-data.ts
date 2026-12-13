@@ -19,6 +19,10 @@ export interface DemoTransaction {
   description: string | null;
   date: string;
   created_at: string;
+  debt_id?: number | null;
+  savings_goal_id?: number | null;
+  reserve_id?: number | null;
+  wallet_id?: number | null;
 }
 
 export interface DemoBudget {
@@ -27,6 +31,7 @@ export interface DemoBudget {
   amount: number;
   month: number;
   year: number;
+  rollover?: boolean;
 }
 
 export interface DemoDebt {
@@ -64,6 +69,10 @@ export interface DemoData {
   debts: DemoDebt[];
   savingsGoals: DemoSavingsGoal[];
   chatMessages: DemoChatMessage[];
+  /** Added later than the rest, so an older saved demo may not have them. */
+  wallets?: { id: number; name: string; icon: string; opening_balance: number }[];
+  transfers?: { id: number; from_wallet_id: number | null; to_wallet_id: number | null; amount: number; date: string; note: string | null }[];
+  reserves?: { id: number; name: string; icon: string; amount: number }[];
   nextIds: { transaction: number; budget: number; debt: number; savingsGoal: number; chat: number };
   /** Feature modules keep their demo data here, each under its own name. A
    *  section is created on first use, so a demo saved before a module existed
@@ -116,7 +125,9 @@ function toDateString(d: Date): string {
 
 function dateInMonth(monthsBack: number, day: number, now: Date): string {
   const daysInTargetMonth = new Date(now.getFullYear(), now.getMonth() - monthsBack + 1, 0).getDate();
-  const d = new Date(now.getFullYear(), now.getMonth() - monthsBack, Math.min(day, daysInTargetMonth));
+  // This month's sample entries are spread over the days already past.
+  const wanted = monthsBack === 0 && day > now.getDate() ? ((day - 1) % now.getDate()) + 1 : day;
+  const d = new Date(now.getFullYear(), now.getMonth() - monthsBack, Math.min(wanted, daysInTargetMonth));
   return toDateString(d);
 }
 
@@ -230,6 +241,13 @@ export function createSeedData(): DemoData {
     debts,
     savingsGoals,
     chatMessages: [],
+    wallets: [
+      { id: 1, name: 'Cash', icon: '💵', opening_balance: 3000 },
+      { id: 2, name: 'Bank', icon: '🏦', opening_balance: 0 },
+      { id: 3, name: 'GCash', icon: '📱', opening_balance: 1500 },
+    ],
+    transfers: [],
+    reserves: [{ id: 1, name: 'Car registration', icon: '🚗', amount: 4500 }],
     nextIds: {
       transaction: txId,
       budget: budgets.length + 1,

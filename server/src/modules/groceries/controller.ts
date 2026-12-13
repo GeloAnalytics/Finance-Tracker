@@ -3,6 +3,7 @@ import pool from '../../db/connection';
 import { getToday } from '../../utils/dates';
 import { userIdOf } from '../../utils/user';
 import { guessAisle } from './service';
+import { visibleCategories } from '../../services/categories';
 
 // How long finished-trip items are kept for "buy again" suggestions.
 const HISTORY_DAYS = 180;
@@ -166,7 +167,10 @@ export async function finishShopping(req: Request, res: Response) {
       const estimated = archived.rows.reduce((total: number, row: any) => total + Number(row.price), 0);
       const spent = amount ?? estimated;
       if (spent > 0) {
-        const category = await client.query("SELECT id FROM categories WHERE name = 'Groceries' LIMIT 1");
+        const category = await client.query(
+          `SELECT id FROM categories WHERE name = 'Groceries' AND ${visibleCategories('$1')} LIMIT 1`,
+          [userId]
+        );
         const inserted = await client.query(
           `INSERT INTO transactions (user_id, type, amount, category_id, description, date)
            VALUES ($1, 'expense', $2, $3, $4, $5) RETURNING *`,

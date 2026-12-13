@@ -6,6 +6,8 @@ export interface Category {
   icon: string;
   type: 'income' | 'expense' | 'both';
   budget_group: 'needs' | 'wants' | 'tithes' | 'savings' | 'debt_payments' | null;
+  /** Records that would be left uncategorized if it were deleted. */
+  use_count?: number;
 }
 
 export interface Transaction {
@@ -17,10 +19,24 @@ export interface Transaction {
   category_icon?: string;
   description: string | null;
   date: string;
+  /** Set when this entry paid a debt, a savings goal, or a bill. */
+  debt_id?: number | null;
+  savings_goal_id?: number | null;
+  reserve_id?: number | null;
+  from_bill?: boolean;
+  wallet_id?: number | null;
+  wallet_name?: string | null;
+}
+
+export interface CategoryDTO {
+  name: string;
+  icon?: string;
+  budget_group: BudgetGroupKey;
 }
 
 export interface Budget {
-  id: number;
+  /** Null for carried-over money in a month with no limit of its own. */
+  id: number | null;
   category_id: number;
   category_name?: string;
   category_icon?: string;
@@ -29,6 +45,8 @@ export interface Budget {
   spent?: number;
   month: number;
   year: number;
+  carried?: number;
+  rollover?: boolean;
 }
 
 export interface Debt {
@@ -69,6 +87,10 @@ export interface DashboardData {
   budget_income: number;
   monthly_expenses: number;
   monthly_saved: number;
+  /** Still in the balance but already spoken for. */
+  reserved: { budgets: number; bills: number; set_aside: number; total: number };
+  free_to_spend: number;
+  due_debts: { id: number; name: string; due_day: number; minimum_payment: number; paid_this_month: boolean }[];
   pending_bills_total: number;
   pending_bills_count: number;
   upcoming_bills: { id: number; name: string; amount: number; due_date: string | null; category_name?: string; category_icon?: string }[];
@@ -154,6 +176,9 @@ export interface BillItem {
   notes: string | null;
   /** The expense recorded when this item was paid, if any. */
   paid_transaction_id?: number | null;
+  repeat_monthly?: boolean;
+  repeat_day?: number | null;
+  next_bill_id?: number | null;
   created_at: string;
 }
 
@@ -170,6 +195,7 @@ export interface CreateBillDTO {
   due_date?: string | null;
   category_id?: number | null;
   notes?: string | null;
+  repeat_monthly?: boolean;
 }
 
 export type UpdateBillDTO = Partial<CreateBillDTO> & {
@@ -197,6 +223,7 @@ export interface CreateTransactionDTO {
   category_id: number | null;
   description?: string;
   date?: string;
+  wallet_id?: number | null;
 }
 
 export type UpdateTransactionDTO = Partial<CreateTransactionDTO>;
@@ -227,4 +254,66 @@ export interface CreateBudgetDTO {
   amount: number;
   month: number;
   year: number;
+  rollover?: boolean;
+}
+
+/** Optional details of a payment made from a bill, debt or goal. */
+export interface PaymentDetails {
+  date?: string;
+  wallet_id?: number | null;
+  category_id?: number | null;
+  description?: string;
+}
+
+// ── Wallets and set-aside money ─────────────────────────────────────────────
+
+export interface Wallet {
+  id: number;
+  name: string;
+  icon: string | null;
+  opening_balance: number;
+  balance: number;
+}
+
+export interface Transfer {
+  id: number;
+  from_wallet_id: number | null;
+  to_wallet_id: number | null;
+  amount: number;
+  date: string;
+  note: string | null;
+}
+
+export interface WalletsResponse {
+  data: Wallet[];
+  total: number;
+  unassigned: number;
+  transfers: Transfer[];
+}
+
+export interface WalletDTO {
+  name: string;
+  icon?: string;
+  opening_balance?: number;
+}
+
+export interface TransferDTO {
+  from_wallet_id: number | null;
+  to_wallet_id: number | null;
+  amount: number;
+  date?: string;
+  note?: string;
+}
+
+export interface Reserve {
+  id: number;
+  name: string;
+  icon: string | null;
+  amount: number;
+}
+
+export interface ReserveDTO {
+  name: string;
+  icon?: string;
+  amount: number;
 }

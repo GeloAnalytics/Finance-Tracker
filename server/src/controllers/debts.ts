@@ -2,6 +2,9 @@ import { Request, Response } from 'express';
 import pool from '../db/connection';
 import { calculatePayoff } from '../services/payoff';
 import { userIdOf } from '../utils/user';
+import { getToday } from '../utils/dates';
+import { withTransaction } from '../utils/db';
+import { categoryForGroup, ensureUserCategories } from '../services/categories';
 
 // GET /api/debts
 export async function getDebts(req: Request, res: Response) {
@@ -108,6 +111,45 @@ export async function deleteDebt(req: Request, res: Response) {
   } catch (err: any) {
     console.error('Error deleting debt:', err.message);
     res.status(500).json({ error: 'Failed to delete debt' });
+  }
+}
+
+// POST /api/debts/:id/pay: lower the balance and record the payment as an expense.
+export async function payDebt(req: Request, res: Response) {
+  try {
+    const userId = userIdOf(req);
+    const { id } = req.params;
+    const { date, wallet_id, category_id, description } = req.body;
+    const amount = Math.round(req.body.amount * 100) / 100;
+    if (amount <= 0) return res.status(400).json({ error: 'Amount must be at least 0.01' });
+    await ensureUserCategories(userId);
+
+    const outcome = await withTransaction(async client => {
+      const found = await client.query('SELECT * FROM debts WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, userId]);
+      const debt = found.rows[0];
+      if (!debt) return { status: 404, body: { error: 'Debt not found' } };
+      // Paying more than is owed would leave money that no balance accounts for.
+      if (amount > Number(debt.current_balance)) {
+        return { status: 400, body: { error: 'That is more than the balance left on this debt' } };
+      }
+      const updated = await client.query(
+        `UPDATE debts SET current_balance = current_balance - $1, is_active = (current_balance - $1 > 0), updated_at = NOW()
+          WHERE id = $2 RETURNING *`,
+        [amount, debt.id]
+      );
+      const categoryId = category_id || await categoryForGroup(client, userId, 'debt_payments', 'Debt Payment', '💳');
+      const transaction = await client.query(
+        `INSERT INTO transactions (user_id, type, amount, category_id, description, date, debt_id, wallet_id)
+         VALUES ($1, 'expense', $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [userId, amount, categoryId, description || `Debt payment: ${debt.name}`, date || getToday(req), debt.id, wallet_id ?? null]
+      );
+      return { status: 201, body: { debt: updated.rows[0], transaction: transaction.rows[0] } };
+    });
+
+    res.status(outcome.status).json(outcome.body);
+  } catch (err: any) {
+    console.error('Error recording debt payment:', err.message);
+    res.status(500).json({ error: 'Failed to record the payment' });
   }
 }
 

@@ -3,6 +3,15 @@
 
 import type {
   Category,
+  CategoryDTO,
+  PaymentDetails,
+  Wallet,
+  WalletsResponse,
+  WalletDTO,
+  Transfer,
+  TransferDTO,
+  Reserve,
+  ReserveDTO,
   DashboardData,
   PaginatedTransactions,
   Transaction,
@@ -36,6 +45,12 @@ const liveApi = {
   getDashboard: () => request<DashboardData>('/dashboard/summary'),
   getCategories: (type?: string) => request<Category[]>(`/categories${type ? `?type=${type}` : ''}`),
 
+  createCategory: (data: CategoryDTO) => request<Category>('/categories', { method: 'POST', body: JSON.stringify(data) }),
+  updateCategory: (id: number, data: Partial<CategoryDTO>) =>
+    request<Category>(`/categories/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteCategory: (id: number, moveTo?: number) =>
+    request<{ message: string; id: number }>(`/categories/${id}${query({ move_to: moveTo })}`, { method: 'DELETE' }),
+
   // Transactions
   getTransactions: (params?: Record<string, string>) => request<PaginatedTransactions>(`/transactions${query(params)}`),
   createTransaction: (data: CreateTransactionDTO) =>
@@ -47,6 +62,8 @@ const liveApi = {
   // Budgets
   getBudgets: (month?: number, year?: number) => request<BudgetsResponse>(`/budgets${query({ month, year })}`),
   createBudget: (data: CreateBudgetDTO) => request<BudgetsResponse['data'][number]>('/budgets', { method: 'POST', body: JSON.stringify(data) }),
+  copyBudgets: (month: number, year: number) =>
+    request<{ copied: number }>('/budgets/copy', { method: 'POST', body: JSON.stringify({ month, year }) }),
   deleteBudget: (id: number) => request<{ message: string; id: number }>(`/budgets/${id}`, { method: 'DELETE' }),
   suggestBudgets: (income: number) => request<BudgetSuggestion>(`/budgets/suggest?income=${income}`),
 
@@ -55,6 +72,8 @@ const liveApi = {
   createDebt: (data: CreateDebtDTO) => request<Debt>('/debts', { method: 'POST', body: JSON.stringify(data) }),
   updateDebt: (id: number, data: UpdateDebtDTO) => request<Debt>(`/debts/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteDebt: (id: number) => request<{ message: string; id: number }>(`/debts/${id}`, { method: 'DELETE' }),
+  payDebt: (id: number, amount: number, details: PaymentDetails = {}) =>
+    request<{ debt: Debt; transaction: Transaction }>(`/debts/${id}/pay`, { method: 'POST', body: JSON.stringify({ amount, ...details }) }),
   getPayoffPlan: (method: string, extra?: number) =>
     request<PayoffPlan>(`/debts/payoff?method=${method}${extra ? `&extra_payment=${extra}` : ''}`),
 
@@ -65,8 +84,26 @@ const liveApi = {
   updateSavingsGoal: (id: number, data: UpdateSavingsGoalDTO) =>
     request<SavingsGoal>(`/savings/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteSavingsGoal: (id: number) => request<{ message: string; id: number }>(`/savings/${id}`, { method: 'DELETE' }),
-  contributeSavings: (id: number, amount: number) =>
-    request<SavingsGoal>(`/savings/${id}/contribute`, { method: 'POST', body: JSON.stringify({ amount }) }),
+  contributeSavings: (id: number, amount: number, record = true, details: PaymentDetails = {}) =>
+    request<SavingsGoal>(`/savings/${id}/contribute`, { method: 'POST', body: JSON.stringify({ amount, record_transaction: record, ...details }) }),
+  withdrawSavings: (id: number, amount: number, record = true, details: PaymentDetails = {}) =>
+    request<SavingsGoal>(`/savings/${id}/withdraw`, { method: 'POST', body: JSON.stringify({ amount, record_transaction: record, ...details }) }),
+
+  // Wallets
+  getWallets: () => request<WalletsResponse>('/wallets'),
+  createWallet: (data: WalletDTO) => request<Wallet>('/wallets', { method: 'POST', body: JSON.stringify(data) }),
+  updateWallet: (id: number, data: Partial<WalletDTO>) => request<Wallet>(`/wallets/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteWallet: (id: number) => request<{ message: string; id: number }>(`/wallets/${id}`, { method: 'DELETE' }),
+  createTransfer: (data: TransferDTO) => request<Transfer>('/wallets/transfers', { method: 'POST', body: JSON.stringify(data) }),
+  deleteTransfer: (id: number) => request<{ message: string; id: number }>(`/wallets/transfers/${id}`, { method: 'DELETE' }),
+
+  // Money set aside by hand
+  getReserves: () => request<{ data: Reserve[]; total: number }>('/reserves'),
+  createReserve: (data: ReserveDTO) => request<Reserve>('/reserves', { method: 'POST', body: JSON.stringify(data) }),
+  updateReserve: (id: number, data: Partial<ReserveDTO>) => request<Reserve>(`/reserves/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteReserve: (id: number) => request<{ message: string; id: number }>(`/reserves/${id}`, { method: 'DELETE' }),
+  spendReserve: (id: number, amount: number, details: PaymentDetails = {}) =>
+    request<{ reserve: Reserve; transaction: Transaction }>(`/reserves/${id}/spend`, { method: 'POST', body: JSON.stringify({ amount, ...details }) }),
 
   // Advisor
   sendMessage: (message: string) => request<ChatMessage>('/advisor/chat', { method: 'POST', body: JSON.stringify({ message }) }),
@@ -83,8 +120,8 @@ const liveApi = {
   createBill: (data: CreateBillDTO) => request<BillItem>('/bills', { method: 'POST', body: JSON.stringify(data) }),
   updateBill: (id: number, data: UpdateBillDTO) => request<BillItem>(`/bills/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteBill: (id: number) => request<{ message: string; id: number }>(`/bills/${id}`, { method: 'DELETE' }),
-  payOrBuyItem: (id: number, createTransaction?: boolean) =>
-    request<{ item: BillItem; transaction: any }>(`/bills/${id}/pay-or-buy`, { method: 'POST', body: JSON.stringify({ create_transaction: createTransaction ?? true }) }),
+  payOrBuyItem: (id: number, createTransaction = true, details: PaymentDetails & { amount?: number } = {}) =>
+    request<{ item: BillItem; transaction: any }>(`/bills/${id}/pay-or-buy`, { method: 'POST', body: JSON.stringify({ create_transaction: createTransaction, ...details }) }),
 
 
   // Feature modules: groceries, tasks, cookbook and meal plan

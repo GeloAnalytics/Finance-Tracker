@@ -87,6 +87,7 @@ svg { display: block; flex-shrink: 0; }
 .page-title { font-size: var(--text-2xl); }
 .page-subtitle { color: var(--color-ink-2); margin-top: var(--space-2xs); }
 .actions { display: flex; gap: var(--space-xs); flex-wrap: wrap; }
+.month-nav { align-items: center; }
 
 .demo-banner {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap;
@@ -276,6 +277,8 @@ svg { display: block; flex-shrink: 0; }
 .form-group { display: flex; flex-direction: column; gap: var(--space-2xs); min-width: 0; }
 .form-label { font-size: var(--text-sm); font-weight: 700; }
 .form-hint { color: var(--color-ink-3); font-size: var(--text-xs); }
+.check-line { display: flex; align-items: center; gap: var(--space-xs); min-height: 44px; font-size: var(--text-sm); }
+.check-line input { width: 18px; height: 18px; flex: none; accent-color: var(--color-royal); }
 .form-input, .form-select {
   width: 100%;
   min-height: 44px;
