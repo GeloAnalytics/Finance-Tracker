@@ -78,6 +78,11 @@ export const renderBills = async () => {
           <input type="checkbox" id="bill-repeat">
           <span>Repeats every month (paying it adds next month's)</span>
         </label>
+        <div class="form-group hidden" id="bill-left-group">
+          <label class="form-label" for="bill-left">Payments left, counting this one (optional)</label>
+          <input type="number" inputmode="numeric" id="bill-left" class="form-input" step="1" min="1" max="600" placeholder="Leave empty if it has no end">
+          <span class="form-hint" id="bill-left-end"></span>
+        </div>
         <div class="form-group">
           <label class="form-label" for="bill-category">Category</label>
           <select id="bill-category" class="form-select">
@@ -135,6 +140,27 @@ export const renderBills = async () => {
   const recordBox = billsModal.querySelector('#bill-record') as HTMLInputElement;
   const repeatBox = billsModal.querySelector('#bill-repeat') as HTMLInputElement;
   const walletLine = billsModal.querySelector('#bill-wallet-line') as HTMLElement;
+  const leftInput = billsModal.querySelector('#bill-left') as HTMLInputElement;
+  const dueInput = billsModal.querySelector('#bill-due') as HTMLInputElement;
+
+  // The end only applies to a repeating item; say which month it falls in.
+  const showEnd = () => {
+    billsModal.querySelector('#bill-left-group')!.classList.toggle('hidden', !repeatBox.checked);
+    const count = Number(leftInput.value);
+    const [year, month] = dueInput.value.split('-').map(Number);
+    billsModal.querySelector('#bill-left-end')!.textContent = count >= 1 && year
+      ? `Last payment: ${new Date(year, month - 2 + count, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}`
+      : 'For a set period, such as a 12-month installment.';
+  };
+  [leftInput, dueInput].forEach(el => el.addEventListener('input', showEnd));
+  repeatBox.addEventListener('change', showEnd);
+
+  const repeatLabel = (item: BillItem) => {
+    if (!item.repeat_monthly) return '';
+    // A paid item's count includes the payment just made.
+    if (item.status === 'completed' || !item.repeat_left) return 'Repeats monthly';
+    return item.repeat_left === 1 ? 'Last payment' : `Monthly, ${item.repeat_left} payments left`;
+  };
   const billWallet = billsModal.querySelector('#bill-wallet') as HTMLSelectElement;
   const showRecordOption = () => {
     const completed = (billsModal.querySelector('#radio-completed') as HTMLInputElement).checked;
@@ -228,7 +254,7 @@ export const renderBills = async () => {
             <div class="row-meta">
               <span>${item.item_type === 'bill' ? 'Bill' : 'To buy'}</span>
               <span>${item.due_date ? `Due ${formatDate(item.due_date)}` : 'No due date'}</span>
-              ${item.repeat_monthly ? '<span>Repeats monthly</span>' : ''}
+              ${item.repeat_monthly ? `<span>${repeatLabel(item)}</span>` : ''}
               ${item.category_name ? `<span>${escapeHtml(item.category_icon ?? '')} ${escapeHtml(item.category_name)}</span>` : ''}
               ${due === 'overdue' ? '<span class="badge badge-negative">Overdue</span>' : due === 'soon' ? '<span class="badge badge-warning">Due soon</span>' : ''}
             </div>
@@ -393,6 +419,8 @@ export const renderBills = async () => {
 
     recordBox.checked = true;
     repeatBox.checked = !!item?.repeat_monthly;
+    leftInput.value = item?.repeat_left ? String(item.repeat_left) : '';
+    showEnd();
     void fillWalletSelect(billWallet);
     showRecordOption();
     billsModal.classList.remove('hidden');
@@ -431,6 +459,7 @@ export const renderBills = async () => {
       category_id: categorySelect.value ? Number(categorySelect.value) : null,
       notes: notesEl.value.trim() || null,
       repeat_monthly: repeatBox.checked,
+      repeat_left: repeatBox.checked && leftInput.value ? Number(leftInput.value) : null,
     };
     const status: 'pending' | 'completed' = completedRadio.checked ? 'completed' : 'pending';
 

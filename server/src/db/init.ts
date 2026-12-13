@@ -357,6 +357,8 @@ export async function initializeDatabase(): Promise<void> {
       ALTER TABLE bills_and_items ADD COLUMN IF NOT EXISTS repeat_monthly BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE bills_and_items ADD COLUMN IF NOT EXISTS repeat_day SMALLINT;
       ALTER TABLE bills_and_items ADD COLUMN IF NOT EXISTS next_bill_id INTEGER REFERENCES bills_and_items(id) ON DELETE SET NULL;
+      -- Payments still to make on a monthly item that ends; NULL has no end.
+      ALTER TABLE bills_and_items ADD COLUMN IF NOT EXISTS repeat_left SMALLINT CHECK (repeat_left > 0);
     `);
 
     // Optional deployment bootstrap for the developer/support account. The

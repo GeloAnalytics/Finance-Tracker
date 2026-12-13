@@ -912,6 +912,7 @@ export const mockApi = {
     const { remove_payment: removePayment, ...changes } = data;
     const item: BillItem = { ...store.bills[idx], ...changes };
     if (data.due_date !== undefined && data.due_date !== store.bills[idx].due_date) item.repeat_day = null;
+    if (data.repeat_monthly === false) item.repeat_left = null;
     if (data.status === 'pending') {
       if (removePayment && item.paid_transaction_id) {
         const demo = getDemoData();
@@ -947,12 +948,12 @@ export const mockApi = {
     const planned = item.amount;
     item.amount = details.amount ?? planned;
     const paidOn = details.date || todayString();
-    if (item.repeat_monthly && !item.next_bill_id) {
+    if (item.repeat_monthly && !item.next_bill_id && item.repeat_left !== 1) {
       const due = item.due_date || paidOn;
       const day = item.repeat_day || Number(due.slice(8, 10));
       const next: BillItem = {
         ...item, id: Date.now(), amount: planned, status: 'pending', due_date: nextMonthlyDate(due, day),
-        repeat_day: day, next_bill_id: null, paid_transaction_id: null, created_at: new Date().toISOString(),
+        repeat_day: day, repeat_left: item.repeat_left ? item.repeat_left - 1 : null, next_bill_id: null, paid_transaction_id: null, created_at: new Date().toISOString(),
       };
       store.bills.push(next);
       item.next_bill_id = next.id;
