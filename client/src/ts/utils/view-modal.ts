@@ -19,7 +19,11 @@ let modalCount = 0;
  * back button close it. Escape closes it too, and focus returns to whatever
  * opened it.
  */
-export function createViewModal(options: { title: string; bodyHtml: string; form?: boolean; wide?: boolean }): ViewModal {
+export function createViewModal(options: {
+  title: string; bodyHtml: string; form?: boolean; wide?: boolean;
+  /** Asked before closing; returning false keeps the dialog open. */
+  canClose?: () => boolean;
+}): ViewModal {
   const titleId = `view-modal-title-${++modalCount}`;
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay view-modal hidden';
@@ -38,6 +42,7 @@ export function createViewModal(options: { title: string; bodyHtml: string; form
   let opener: HTMLElement | null = null;
   const close = () => {
     if (overlay.classList.contains('hidden')) return;
+    if (options.canClose && !options.canClose()) return;
     overlay.classList.add('hidden');
     if (opener?.isConnected) opener.focus();
     opener = null;

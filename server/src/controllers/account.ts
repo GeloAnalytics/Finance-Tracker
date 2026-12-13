@@ -23,6 +23,8 @@ const EXPORT_TABLES = [
   'tasks',
   'dishes',
   'meal_plan_entries',
+  'notes',
+  'plan_items',
 ] as const;
 
 /** The current time in whole seconds, the precision session tokens record. */
@@ -71,6 +73,15 @@ export async function exportAccount(req: Request, res: Response) {
     for (const table of EXPORT_TABLES) {
       data[table] = (await pool.query(`SELECT * FROM ${table} WHERE user_id = $1 ORDER BY id`, [userId])).rows;
     }
+    // Which files each note holds, without the files themselves.
+    data.note_attachments = (await pool.query(
+      'SELECT id, note_id, name, mime_type, size, created_at FROM note_attachments WHERE user_id = $1 ORDER BY id',
+      [userId]
+    )).rows;
+    data.plan_exclusions = (await pool.query(
+      'SELECT month, source, ref_id FROM plan_exclusions WHERE user_id = $1 ORDER BY month, source, ref_id',
+      [userId]
+    )).rows;
     data.dish_ingredients = (await pool.query(
       `SELECT i.* FROM dish_ingredients i JOIN dishes d ON d.id = i.dish_id
         WHERE d.user_id = $1 ORDER BY i.dish_id, i.sort_order, i.id`,

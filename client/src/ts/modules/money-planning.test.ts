@@ -44,7 +44,8 @@ describe('budget maths', () => {
     }
     for (const paydays of [[], [30], [15, 30]]) {
       for (const date of ['2026-12-13', '2026-12-30', '2027-02-28', '2027-03-01', '2028-02-29']) {
-        expect(client.periodAt(date, paydays)).toEqual(server.periodAt(date, paydays));
+        const paidOn = ['2026-12-29', '2027-02-26'];
+        expect(client.periodAt(date, paydays, paidOn)).toEqual(server.periodAt(date, paydays, paidOn));
       }
     }
   });
@@ -60,11 +61,28 @@ describe('budget maths', () => {
     expect(client.periodAt('2026-12-15', [30, 15])).toEqual({ start: '2026-12-15', end: '2026-12-29' });
     expect(client.periodAt('2027-01-02', [15, 30])).toEqual({ start: '2026-12-30', end: '2027-01-14' });
     // A payday past the end of February falls on its last day.
-    expect(client.periodAt('2027-02-28', [15, 30])).toEqual({ start: '2027-02-28', end: '2027-03-14' });
+    expect(client.periodAt('2027-02-28', [15, 30])).toEqual({ start: '2027-02-26', end: '2027-03-14' });
     expect(client.periodAt('2026-12-13', [])).toEqual({ start: '2026-12-01', end: '2026-12-31' });
     const at = client.periodIndex('2026-12-13', [15, 30]);
     expect(client.periodStart(at + 1, [15, 30])).toBe('2026-12-15');
-    expect(client.periodStart(at - 1, [15, 30])).toBe('2026-11-15');
+    // 15 November 2026 is a Sunday.
+    expect(client.periodStart(at - 1, [15, 30])).toBe('2026-11-13');
+  });
+
+  it('starts a period early when the salary came early', () => {
+    // 30 December is a holiday, so pay recorded on the 29th opens the period.
+    expect(client.periodAt('2026-12-29', [15, 30], ['2026-12-29'])).toEqual({ start: '2026-12-29', end: '2027-01-14' });
+    expect(client.periodAt('2026-12-29', [15, 30]).start).toBe('2026-12-15');
+    expect(client.periodAt('2026-12-28', [15, 30], ['2026-12-29']).end).toBe('2026-12-28');
+    // Six days ahead is too early to be this payday's salary.
+    expect(client.periodAt('2026-12-29', [15, 30], ['2026-12-24']).start).toBe('2026-12-15');
+    // 30 January 2027 is a Saturday: expected Friday, but the record decides.
+    expect(client.periodAt('2027-01-29', [15, 30]).start).toBe('2027-01-29');
+    expect(client.periodAt('2027-01-29', [15, 30], ['2027-01-30']).start).toBe('2027-01-15');
+    // A payday on the 1st can arrive in the month before.
+    expect(client.periodAt('2026-12-31', [1], ['2026-12-31']).start).toBe('2026-12-31');
+    // Calendar months never move.
+    expect(client.periodAt('2026-12-31', [], ['2026-12-31']).start).toBe('2026-12-01');
   });
 
   it('moves a debt to next month once this month is paid', () => {

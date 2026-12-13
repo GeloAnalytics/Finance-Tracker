@@ -366,6 +366,151 @@ async function categoriesAndSync() {
 }
 
 // Paid on the 15th and 30th: figures and limits follow the pay, not the month.
+// Notes with their files, and the month-ahead planner.
+async function notesAndPlanner() {
+  const account = async suffix => {
+    const who = `notes_${Date.now()}${suffix}`;
+    const signup = await request(app).post('/api/auth/register')
+      .send({ username: who, email: `${who}@example.com`, password: 'SmokeTest123!' });
+    assert.equal(signup.status, 201, JSON.stringify(signup.body));
+    const headers = { Authorization: `Bearer ${signup.body.token}`, 'X-Client-Date': today };
+    const call = async (method, path, body, status = 200) => {
+      const res = await request(app)[method](`/api${path}`).set(headers).send(body);
+      assert.equal(res.status, status, `${method.toUpperCase()} ${path}: ${res.status} ${JSON.stringify(res.body)}`);
+      return res.body;
+    };
+    return { id: signup.body.user.id, headers, call };
+  };
+  const { id: userId, headers, call } = await account('');
+  const other = await account('b');
+
+  // ── Notes ────────────────────────────────────────────────────────
+  const note = await call('post', '/notes', { title: 'Lease', body: '50% deposit_paid https://example.com' }, 201);
+  const later = await call('post', '/notes', { title: 'Second' }, 201);
+  const file = Buffer.from(Array.from({ length: 200000 }, (_, i) => i % 256));
+  const upload = (who, noteId, body, name = 'Résumé (final).pdf') =>
+    request(app).post(`/api/notes/${noteId}/attachments`).set(who)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', encodeURIComponent(name)).set('X-File-Type', encodeURIComponent('application/pdf'))
+      .send(body);
+  const added = await upload(headers, note.id, file);
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  assert.deepEqual([added.body.name, added.body.size, added.body.mime_type], ['Résumé (final).pdf', file.length, 'application/pdf']);
+  const fetched = await request(app).get(`/api/notes/${note.id}/attachments/${added.body.id}`).set(headers)
+    .buffer(true).parse((res, done) => { const parts = []; res.on('data', p => parts.push(p)); res.on('end', () => done(null, Buffer.concat(parts))); });
+  assert.equal(Buffer.compare(fetched.body, file), 0, 'a file comes back byte for byte');
+  assert.equal((await upload(headers, note.id, Buffer.alloc(3 * 1024 * 1024 + 1))).status, 413);
+  assert.equal((await upload(headers, 99999999, file)).status, 404);
+
+  let notes = await call('get', '/notes');
+  assert.deepEqual(notes.map(n => n.title), ['Lease', 'Second'], 'adding a file counts as editing');
+  assert.equal(notes[0].attachments.length, 1);
+  assert.equal(notes[0].attachments[0].data, undefined, 'the list leaves the bytes out');
+  await call('put', `/notes/${later.id}`, { pinned: true });
+  assert.deepEqual((await call('get', '/notes')).map(n => n.title), ['Second', 'Lease']);
+  assert.deepEqual((await call('get', '/notes?q=50%25')).map(n => n.title), ['Lease']);
+  assert.deepEqual((await call('get', '/notes?q=r%C3%A9sum%C3%A9')).map(n => n.title), ['Lease'], 'file names are searched');
+  assert.equal((await call('get', '/notes?q=deposit%25')).length, 0, '% is not a wildcard');
+
+  assert.equal((await other.call('get', '/notes')).length, 0);
+  await other.call('put', `/notes/${note.id}`, { title: 'Mine' }, 404);
+  await other.call('delete', `/notes/${note.id}`, undefined, 404);
+  await other.call('get', `/notes/${note.id}/attachments/${added.body.id}`, undefined, 404);
+  await other.call('delete', `/notes/${note.id}/attachments/${added.body.id}`, undefined, 404);
+  assert.equal((await upload(other.headers, note.id, file)).status, 404);
+
+  // ── Planner ──────────────────────────────────────────────────────
+  const cats = await call('get', '/categories');
+  const named = name => cats.find(c => c.name === name).id;
+  const utilities = named('Utilities');
+  const salary = named('Salary');
+  const thisMonth = today.slice(0, 7);
+  const monthAfter = (month, by) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1 + by, 1)).toISOString().slice(0, 7);
+  const next = monthAfter(thisMonth, 1);
+
+  await call('post', '/transactions', { type: 'income', amount: 30000, category_id: salary, date: today }, 201);
+  await call('post', '/transactions', { type: 'expense', amount: 1200, category_id: named('Dining Out'), date: today }, 201);
+  const bill = await call('post', '/bills', {
+    item_type: 'bill', name: 'Power', amount: 2000, due_date: `${thisMonth}-28`, category_id: utilities, repeat_monthly: true,
+  }, 201);
+  await call('post', '/debts', { name: 'Card', total_amount: 5000, current_balance: 5000, minimum_payment: 500, due_date: 10 }, 201);
+
+  let plan = await call('get', '/planner');
+  assert.equal(plan.month, next, 'the coming month is planned by default');
+  assert.deepEqual(plan.lines.map(l => [l.name, l.date, l.upcoming]), [
+    ['Card', `${next}-10`, false], ['Power', `${next}-28`, true],
+  ]);
+  assert.deepEqual(plan.totals, { income: 0, bills: 2500, spending: 0, left: -2500 });
+  assert.equal(plan.actual, null);
+
+  await call('put', '/planner/excluded', { month: next, source: 'bill', ref_id: bill.id, excluded: true });
+  await call('put', '/planner/excluded', { month: next, source: 'bill', ref_id: bill.id, excluded: true });
+  assert.equal((await call('get', `/planner?month=${next}`)).totals.bills, 500);
+  await call('post', `/bills/${bill.id}/pay-or-buy`, { create_transaction: true, date: today });
+  plan = await call('get', `/planner?month=${next}`);
+  const power = plan.lines.find(l => l.name === 'Power');
+  assert.deepEqual([power.excluded, power.upcoming], [true, false], 'it stays left out once paid and repeated');
+  await call('put', '/planner/excluded', { month: next, source: 'bill', ref_id: power.ref_id, excluded: false });
+
+  const filled = await call('post', '/planner/fill', { month: next });
+  assert.ok(filled.added >= 2, JSON.stringify(filled));
+  assert.deepEqual(await call('post', '/planner/fill', { month: next }), { added: 0 });
+  plan = await call('get', `/planner?month=${next}`);
+  assert.equal(plan.totals.income, 30000);
+  assert.equal(plan.totals.spending, 1200, 'the bill just paid is not counted as usual spending');
+
+  const extra = await call('post', '/planner/items', { month: next, kind: 'expense', category_id: utilities, amount: 800.5 }, 201);
+  assert.equal(extra.amount, 800.5);
+  await call('put', `/planner/items/${extra.id}`, { amount: 900, name: 'Water on top' });
+  await call('put', `/planner/items/99999999`, { amount: 900 }, 404);
+  assert.deepEqual(await call('post', '/planner/copy', { month: monthAfter(next, 1) }), { added: 3 });
+  assert.equal((await call('get', `/planner?month=${monthAfter(next, 1)}`)).previous_items, 3);
+
+  // Limits from the plan include the bills of the same category, and can be saved twice.
+  assert.equal((await call('post', '/planner/limits', { month: next })).categories, 2);
+  await call('post', '/planner/limits', { month: next });
+  const limits = (await call('get', `/budgets?date=${next}-15`)).data;
+  assert.equal(limits.find(b => b.category_id === utilities).amount, 2900);
+  assert.equal(limits.filter(b => b.category_id === utilities).length, 1);
+
+  // With paydays the month follows the pay periods.
+  await call('put', '/account/paydays', { days: [15, 30] });
+  plan = await call('get', `/planner?month=${next}`);
+  assert.equal(plan.periods.length, 2);
+  assert.equal(plan.totals.spending, 2100);
+  await call('post', '/planner/limits', { month: monthAfter(next, 1) });
+  await call('put', '/account/paydays', { days: [] });
+
+  assert.equal((await other.call('get', `/planner?month=${next}`)).items.length, 0);
+  await other.call('put', `/planner/items/${extra.id}`, { amount: 1 }, 404);
+  await other.call('delete', `/planner/items/${extra.id}`, undefined, 404);
+  await other.call('post', '/planner/items', { month: next, kind: 'expense', category_id: utilities, amount: 1 }, 400);
+
+  // A deleted category hands its plan lines on.
+  await call('delete', `/categories/${utilities}?move_to=${named('Groceries')}`);
+  plan = await call('get', `/planner?month=${next}`);
+  assert.equal(plan.items.find(i => i.id === extra.id).category_id, named('Groceries'));
+  await call('delete', `/planner/items/${extra.id}`);
+
+  const exported = await call('get', '/account/export');
+  assert.equal(exported.notes.length, 2);
+  assert.equal(exported.note_attachments.length, 1);
+  assert.equal(exported.note_attachments[0].data, undefined);
+  assert.ok(exported.plan_items.length >= 5);
+
+  await call('delete', `/notes/${note.id}/attachments/${added.body.id}`);
+  assert.equal((await upload(headers, note.id, file, 'again.bin')).status, 201);
+  await call('delete', `/notes/${note.id}`);
+  assert.equal((await pool.query('SELECT COUNT(*) FROM note_attachments WHERE user_id = $1', [userId])).rows[0].count, '0');
+
+  await pool.query('DELETE FROM users WHERE id = ANY($1::int[])', [[userId, other.id]]);
+  const left = await pool.query(
+    'SELECT (SELECT COUNT(*) FROM notes WHERE user_id = $1) + (SELECT COUNT(*) FROM plan_items WHERE user_id = $1) + (SELECT COUNT(*) FROM plan_exclusions WHERE user_id = $1) AS n',
+    [userId],
+  );
+  assert.equal(Number(left.rows[0].n), 0, 'deleting an account deletes its notes and plans');
+}
+
 async function payPeriods() {
   const who = `pay_${Date.now()}`;
   const signup = await request(app).post('/api/auth/register')
@@ -384,28 +529,37 @@ async function payPeriods() {
   const spend = (amount, date) => call('post', '/transactions', { type: 'expense', amount, category_id: food, date }, 201);
 
   // A limit set while going by the calendar.
-  const monthly = await limit(1000, '2030-12-01');
-  assert.deepEqual((await view('2030-12-13')).period, { start: '2030-12-01', end: '2030-12-31', paydays: [] });
+  const monthly = await limit(1000, '2032-12-01');
+  assert.deepEqual((await view('2032-12-13')).period, { start: '2032-12-01', end: '2032-12-31', paydays: [] });
 
   for (const days of [[30, 30], [28, 30], [1, 2, 3], [0]]) await call('put', '/account/paydays', { days }, 400);
   assert.deepEqual((await call('put', '/account/paydays', { days: [30, 15] })).days, [15, 30]);
 
-  await spend(100, '2030-11-30');
-  await spend(50, '2030-12-15');
-  let page = await view('2030-12-13');
-  assert.deepEqual(page.period, { start: '2030-11-30', end: '2030-12-14', paydays: [15, 30] });
+  await spend(100, '2032-11-30');
+  await spend(50, '2032-12-15');
+  let page = await view('2032-12-13');
+  assert.deepEqual(page.period, { start: '2032-11-30', end: '2032-12-14', paydays: [15, 30] });
   assert.deepEqual(page.data.map(r => [r.amount, r.spent]), [[1000, 100]], 'the old limit falls in this pay period');
-  assert.equal((await limit(500, '2030-12-13', true)).id, monthly.id, 'changed in place, not added beside it');
+  assert.equal((await limit(500, '2032-12-13', true)).id, monthly.id, 'changed in place, not added beside it');
 
-  page = await view('2030-12-20');
+  page = await view('2032-12-20');
   assert.deepEqual(page.data.map(r => [r.amount, r.carried, r.spent, r.id]), [[0, 400, 50, null]], 'the rest carries over');
-  assert.equal((await call('post', '/budgets/copy', { date: '2030-12-20' })).copied, 1);
-  assert.equal((await call('post', '/budgets/copy', { date: '2030-12-20' })).copied, 0);
-  await limit(700, '2030-12-31');
-  assert.equal((await view('2030-12-30')).data[0].amount, 700, 'two pay periods can begin in one month');
-  assert.equal((await view('2030-12-20')).data[0].amount, 500);
-  assert.equal((await view('2031-02-28')).period.start, '2031-02-28', 'the 30th falls on the last day of February');
-  assert.equal((await view('2031-02-27')).period.start, '2031-02-15');
+  assert.equal((await call('post', '/budgets/copy', { date: '2032-12-20' })).copied, 1);
+  assert.equal((await call('post', '/budgets/copy', { date: '2032-12-20' })).copied, 0);
+  await limit(700, '2032-12-31');
+  assert.equal((await view('2032-12-30')).data[0].amount, 700, 'two pay periods can begin in one month');
+  assert.equal((await view('2032-12-20')).data[0].amount, 500);
+  assert.equal((await view('2033-02-28')).period.start, '2033-02-28', 'the 30th falls on the last day of February');
+  assert.equal((await view('2033-02-27')).period.start, '2033-02-15');
+  assert.equal((await view('2030-12-13')).period.start, '2030-12-13', 'the 15th is a Sunday, expected the Friday');
+
+  // Pay that arrives early starts the period on the day it was recorded.
+  const salary = (await call('get', '/categories')).find(c => c.name === 'Salary').id;
+  assert.equal((await view('2032-12-29')).period.start, '2032-12-15');
+  await call('post', '/transactions', { type: 'income', amount: 1, category_id: salary, date: '2032-12-27' }, 201);
+  const early = await view('2032-12-29');
+  assert.equal(early.period.start, '2032-12-27');
+  assert.equal(early.data[0].amount, 700, 'the limit set for this pay period stays in it');
 
   // The Overview covers the pay period that today is in.
   const summary = () => call('get', '/dashboard/summary');
@@ -418,10 +572,13 @@ async function payPeriods() {
   assert.deepEqual([now.monthly_income, now.budget_income], [2500, 2500]);
   assert.equal(now.monthly_trend.find(t => t.start === period.start).income, 2500);
   assert.ok(now.monthly_trend.some(t => t.income === 9999 && t.start < period.start));
+  // The pay period before today's is complete, so the big picture uses it.
+  assert.ok(now.current.days_left > 0 && now.overall.periods === 1 && now.overall.to < period.start);
+  assert.equal(now.overall.monthly_income, 9999 * 2, 'one of two paydays is half a month');
 
   assert.deepEqual((await call('get', '/account/export')).account.pay_days, [15, 30]);
   assert.deepEqual((await call('put', '/account/paydays', { days: [] })).days, []);
-  assert.equal((await view('2030-12-13')).period.start, '2030-12-01');
+  assert.equal((await view('2032-12-13')).period.start, '2032-12-01');
 }
 
 // Wallets, set-aside money, carried-over limits, monthly bills and withdrawals.
@@ -653,6 +810,8 @@ async function main() {
   await categoriesAndSync();
   await moneyPlanning();
   await payPeriods();
+  await pool.query('DELETE FROM rate_limits');
+  await notesAndPlanner();
 
   const name = `smoke_${Date.now()}`;
   const registration = await request(app)
@@ -751,13 +910,17 @@ async function main() {
   assert.equal(after.monthly_trend.at(-1).saved, 10000);
   assert.equal(after.monthly_trend.at(-1).expenses, 1700);
   assert.equal(after.health_score, 100, JSON.stringify(after.health_factors));
+  assert.equal(after.current.left, 50000 - 1700 - 10000);
+  assert.equal(after.overall.periods, 0, 'an estimate until a month is complete');
+  assert.equal(after.month_trend.at(-1).expenses, 1700);
 
   // Overdue bills and debt payments lower the score
   const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
   await call('post', '/bills', { item_type: 'bill', name: 'Late', amount: 100, due_date: yesterday }, 201);
   await call('post', '/debts', { name: 'Loan', total_amount: 90000, current_balance: 90000, minimum_payment: 10000 }, 201);
   const worse = await call('get', '/dashboard/summary');
-  assert.deepEqual(worse.health_factors.map(f => f.points), [40, 15, 5, 15], JSON.stringify(worse.health_factors));
+  assert.deepEqual(worse.health_factors.map(f => f.points), [30, 10, 5, 25], JSON.stringify(worse.health_factors));
+  assert.equal(worse.overall.net_worth, worse.overall.money_kept - worse.active_debts_total);
 
   const context = await getFinancialContext(registration.body.user.id, today);
   assert.doesNotMatch(context, /Could not fetch/);

@@ -2,17 +2,32 @@
 import pool from '../db/connection';
 import { categoryStates, periodAt, periodIndex, reservedTotals, CategoryState, Reserved } from './budget-math';
 
-/** The days of the month the account is paid on; none means calendar months. */
-export async function loadPaydays(userId: number): Promise<number[]> {
-  const result = await pool.query('SELECT pay_days FROM users WHERE id = $1', [userId]);
-  return result.rows[0]?.pay_days ?? [];
+export interface PaySchedule {
+  /** Days of the month the account is paid on; none means calendar months. */
+  paydays: number[];
+  /** Days salary was recorded, which is when an early pay period starts. */
+  paidOn: string[];
+}
+
+export async function loadSchedule(userId: number): Promise<PaySchedule> {
+  const user = await pool.query('SELECT pay_days FROM users WHERE id = $1', [userId]);
+  const paydays: number[] = user.rows[0]?.pay_days ?? [];
+  if (!paydays.length) return { paydays, paidOn: [] };
+  const salaries = await pool.query(
+    `SELECT DISTINCT TO_CHAR(t.date, 'YYYY-MM-DD') AS date
+       FROM transactions t JOIN categories c ON c.id = t.category_id
+      WHERE t.user_id = $1 AND t.type = 'income' AND LOWER(c.name) = 'salary'`,
+    [userId]
+  );
+  return { paydays, paidOn: salaries.rows.map((r: any) => r.date) };
 }
 
 /** A limit's place in time: the first day it was set for. */
 export const LIMIT_DATE = 'make_date(year, month, start_day)';
 
-export async function loadCategoryStates(userId: number, paydays: number[], date: string): Promise<CategoryState[]> {
-  const { end } = periodAt(date, paydays);
+export async function loadCategoryStates(userId: number, schedule: PaySchedule, date: string): Promise<CategoryState[]> {
+  const { paydays, paidOn } = schedule;
+  const { end } = periodAt(date, paydays, paidOn);
   const limits = await pool.query(
     `SELECT category_id, amount, rollover, TO_CHAR(${LIMIT_DATE}, 'YYYY-MM-DD') AS date FROM budgets
       WHERE user_id = $1 AND ${LIMIT_DATE} <= $2::date
@@ -30,17 +45,17 @@ export async function loadCategoryStates(userId: number, paydays: number[], date
   );
   return categoryStates(
     limits.rows.map((r: any) => ({
-      category_id: r.category_id, amount: Number(r.amount), rollover: r.rollover, period: periodIndex(r.date, paydays),
+      category_id: r.category_id, amount: Number(r.amount), rollover: r.rollover, period: periodIndex(r.date, paydays, paidOn),
     })),
     spent.rows.map((r: any) => ({
-      category_id: r.category_id, total: Number(r.total), period: periodIndex(r.date, paydays),
+      category_id: r.category_id, total: Number(r.total), period: periodIndex(r.date, paydays, paidOn),
     })),
-    periodIndex(date, paydays),
+    periodIndex(date, paydays, paidOn),
   );
 }
 
-export async function loadReserved(userId: number, today: string, paydays: number[]): Promise<Reserved> {
-  const states = await loadCategoryStates(userId, paydays, today);
+export async function loadReserved(userId: number, today: string, schedule: PaySchedule): Promise<Reserved> {
+  const states = await loadCategoryStates(userId, schedule, today);
   // A bill is only held back once its due date arrives; one without a date never is.
   const bills = await pool.query(
     `SELECT category_id, amount FROM bills_and_items

@@ -270,6 +270,12 @@ export async function payOrBuyItem(req: Request, res: Response) {
           item.repeat_left ? item.repeat_left - 1 : null]
       );
       await client.query('UPDATE bills_and_items SET next_bill_id = $1 WHERE id = $2', [next.rows[0].id, item.id]);
+      // A bill left out of a month's plan stays left out under its new number.
+      await client.query(
+        `INSERT INTO plan_exclusions (user_id, month, source, ref_id)
+         SELECT user_id, month, source, $3 FROM plan_exclusions WHERE user_id = $1 AND source = 'bill' AND ref_id = $2`,
+        [userId, item.id, next.rows[0].id]
+      );
     }
 
     // A zero-value item has nothing to record (transactions require amount > 0).

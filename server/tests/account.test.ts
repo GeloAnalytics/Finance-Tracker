@@ -52,7 +52,8 @@ describe('account settings', () => {
       expect(res.body).toMatchObject({ format: 'oneharbor-export', version: 1, account: { username: 'maria' } });
       expect(res.body.transactions).toEqual([{ id: 1, user_id: userId, amount: 500 }]);
       for (const table of ['budgets', 'user_budget_allocations', 'bills_and_items', 'debts', 'savings_goals', 'chat_messages',
-        'grocery_items', 'tasks', 'dishes', 'dish_ingredients', 'meal_plan_entries']) {
+        'grocery_items', 'tasks', 'dishes', 'dish_ingredients', 'meal_plan_entries',
+        'notes', 'note_attachments', 'plan_items', 'plan_exclusions']) {
         expect(res.body[table], table).toEqual([]);
       }
     });

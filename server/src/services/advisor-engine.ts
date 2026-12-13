@@ -1,7 +1,7 @@
 import pool from '../db/connection';
 import { GoogleGenAI } from '@google/genai';
 import { getToday } from '../utils/dates';
-import { loadCategoryStates, loadPaydays } from './reserved';
+import { loadCategoryStates, loadSchedule, PaySchedule } from './reserved';
 import { periodAt, Period } from './budget-math';
 
 // Tried in this order. The lighter model goes first as it is less likely to be overloaded.
@@ -38,13 +38,14 @@ async function generateWithFallback(
 }
 
 export async function getFinancialContext(userId: number, today: string): Promise<string> {
-  const paydays = await loadPaydays(userId).catch(() => []);
-  const period = periodAt(today, paydays);
+  const paySchedule = await loadSchedule(userId).catch((): PaySchedule => ({ paydays: [], paidOn: [] }));
+  const { paydays } = paySchedule;
+  const period = periodAt(today, paydays, paySchedule.paidOn);
   const [finances, debts, savings, budget] = await Promise.all([
     analyzeUserFinances(userId, period),
     analyzeUserDebts(userId),
     analyzeUserSavings(userId),
-    analyzeUserBudget(userId, paydays, today)
+    analyzeUserBudget(userId, paySchedule, today)
   ]);
   const schedule = paydays.length
     ? `The user is paid on day ${paydays.join(' and ')} of each month and budgets each pay on its own. "This period" runs from one payday to the next, so judge spending against the pay that started it, not against the calendar month.`
@@ -204,9 +205,9 @@ async function analyzeUserSavings(userId: number): Promise<string> {
   }
 }
 
-async function analyzeUserBudget(userId: number, paydays: number[], today: string): Promise<string> {
+async function analyzeUserBudget(userId: number, schedule: PaySchedule, today: string): Promise<string> {
   try {
-    const states = await loadCategoryStates(userId, paydays, today);
+    const states = await loadCategoryStates(userId, schedule, today);
     if (states.length === 0) {
       return `No budgets set for this period.`;
     }

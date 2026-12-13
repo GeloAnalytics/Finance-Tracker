@@ -14,7 +14,8 @@ const token = (claims: object) => ({
 });
 
 const base: HealthInput = {
-  income: 90000, spending: 60000, spanDays: 90, debtPayments: 0, overdueBills: 0, cushion: 60000,
+  income: 90000, spending: 60000, months: 3, debtPayments: 0, overdueBills: 0, cushion: 60000,
+  limitsTotal: 0, limitsKept: 0,
 };
 const points = (input: Partial<HealthInput>) =>
   calculateHealth({ ...base, ...input }).factors.map(f => f.points);
@@ -22,26 +23,42 @@ const points = (input: Partial<HealthInput>) =>
 beforeEach(() => query.mockReset().mockResolvedValue({ rows: [] }));
 
 describe('financial health score', () => {
-  it('has nothing to score without recent income', () => {
+  it('has nothing to score without income', () => {
     expect(calculateHealth({ ...base, income: 0 })).toEqual({ score: null, factors: [] });
   });
 
   it('gives full marks for saving, no debt, no overdue bills and three months kept', () => {
-    expect(calculateHealth(base).score).toBe(100);
+    const result = calculateHealth(base);
+    expect(result.score).toBe(100);
+    expect(result.factors.every(f => !f.next)).toBe(true);
   });
 
   it('scores low for overspending with heavy debt and overdue bills', () => {
     const result = calculateHealth({ ...base, spending: 120000, debtPayments: 15000, overdueBills: 3, cushion: 0 });
     expect(result.score).toBe(0);
+    expect(result.factors.every(f => f.next)).toBe(true);
   });
 
   it('scales each part rather than jumping between steps', () => {
     // 10% saved, debt payments at 20% of income, one overdue bill, 1.5 months kept
-    expect(points({ spending: 81000, debtPayments: 6000, overdueBills: 1, cushion: 40500 })).toEqual([20, 15, 5, 8]);
+    expect(points({ spending: 81000, debtPayments: 6000, overdueBills: 1, cushion: 40500 })).toEqual([15, 10, 5, 13]);
   });
 
-  it('does not stretch a few days of records into a monthly figure', () => {
-    expect(points({ income: 30000, spending: 20000, spanDays: 2, debtPayments: 6000 })[1]).toBe(15);
+  it('says what would earn full marks', () => {
+    const [savings, , , cushion] = calculateHealth({ ...base, spending: 81000, cushion: 40500 }).factors;
+    expect(savings.next).toContain('₱3,000 less spending a month');
+    expect(cushion.next).toContain('₱40,500 more kept');
+  });
+
+  it('counts budget limits only when there are some', () => {
+    expect(points({})).toHaveLength(4);
+    const result = calculateHealth({ ...base, limitsTotal: 4, limitsKept: 3 });
+    expect(result.factors.at(-1)).toMatchObject({ label: 'Staying within limits', points: 8, max: 10 });
+    expect(result.score).toBe(98);
+  });
+
+  it('treats one of two paydays as half a month', () => {
+    expect(points({ income: 15000, spending: 10000, months: 0.5, debtPayments: 6000 })[1]).toBe(10);
   });
 });
 

@@ -4,21 +4,34 @@
 
 // A period runs from one payday to the day before the next. With no paydays
 // set, periods are calendar months, which is one payday on the 1st.
+//
+// Pay often arrives before a payday that falls on a weekend or holiday, so a
+// period starts on the day the salary was recorded when that was up to
+// EARLY_DAYS ahead. With none recorded, a weekend payday is expected on the
+// Friday. `paidOn` is the dates salary was recorded.
 
 export interface Period {
   start: string;
   end: string;
 }
 
+export const EARLY_DAYS = 5;
+
 const payDays = (paydays: number[]) => (paydays.length ? [...paydays].sort((a, b) => a - b) : [1]);
 const isoDate = (date: Date) => date.toISOString().slice(0, 10);
+const daysBefore = (date: string, days: number) => {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - days);
+  return isoDate(day);
+};
 
 /**
- * The first day of period number `index`. Periods are numbered through every
- * month, so the ones either side are index - 1 and index + 1. A payday past
- * the end of a short month falls on its last day.
+ * The payday of period number `index` as the schedule has it, which always
+ * falls inside that period. Periods are numbered through every month, so the
+ * ones either side are index - 1 and index + 1. A payday past the end of a
+ * short month falls on its last day.
  */
-export function periodStart(index: number, paydays: number[]): string {
+export function scheduledPayday(index: number, paydays: number[]): string {
   const days = payDays(paydays);
   const months = Math.floor(index / days.length);
   const year = Math.floor(months / 12);
@@ -27,23 +40,35 @@ export function periodStart(index: number, paydays: number[]): string {
   return isoDate(new Date(Date.UTC(year, month, Math.min(days[index - months * days.length], last))));
 }
 
+/** The first day of period number `index`. */
+export function periodStart(index: number, paydays: number[], paidOn: string[] = []): string {
+  const scheduled = scheduledPayday(index, paydays);
+  if (!paydays.length) return scheduled;
+  const previous = scheduledPayday(index - 1, paydays);
+  const earliest = daysBefore(scheduled, EARLY_DAYS);
+  const paid = paidOn.filter((day) => day >= earliest && day <= scheduled && day > previous).sort().pop();
+  if (paid) return paid;
+  const weekday = new Date(`${scheduled}T00:00:00Z`).getUTCDay();
+  const expected = daysBefore(scheduled, weekday === 6 ? 1 : weekday === 0 ? 2 : 0);
+  return expected > previous ? expected : scheduled;
+}
+
 /** The number of the period that `date` (YYYY-MM-DD) falls in. */
-export function periodIndex(date: string, paydays: number[]): number {
+export function periodIndex(date: string, paydays: number[], paidOn: string[] = []): number {
   const [year, month] = date.split('-').map(Number);
   const perMonth = payDays(paydays).length;
-  let index = (year * 12 + month) * perMonth - 1;
-  while (periodStart(index, paydays) > date) index--;
+  // Early pay can start next month's first period at the end of this month.
+  let index = (year * 12 + month + 1) * perMonth - 1;
+  while (periodStart(index, paydays, paidOn) > date) index--;
   return index;
 }
 
-export function periodNumber(index: number, paydays: number[]): Period {
-  const next = new Date(`${periodStart(index + 1, paydays)}T00:00:00Z`);
-  next.setUTCDate(next.getUTCDate() - 1);
-  return { start: periodStart(index, paydays), end: isoDate(next) };
+export function periodNumber(index: number, paydays: number[], paidOn: string[] = []): Period {
+  return { start: periodStart(index, paydays, paidOn), end: daysBefore(periodStart(index + 1, paydays, paidOn), 1) };
 }
 
-export const periodAt = (date: string, paydays: number[]): Period =>
-  periodNumber(periodIndex(date, paydays), paydays);
+export const periodAt = (date: string, paydays: number[], paidOn: string[] = []): Period =>
+  periodNumber(periodIndex(date, paydays, paidOn), paydays, paidOn);
 
 export interface LimitRow {
   category_id: number;

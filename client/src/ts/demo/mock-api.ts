@@ -8,13 +8,15 @@
 import { getDemoData, saveDemoData } from './mock-store.js';
 import { moneyMockApi, demoReserves, demoWallets, openingTotal } from './mock-money.js';
 import {
-  categoryStates, nextMonthlyDate, periodAt, periodIndex, periodNumber, periodStart, reservedTotals, type CategoryState,
+  categoryStates, nextMonthlyDate, periodAt, periodIndex, periodNumber, periodStart, reservedTotals, scheduledPayday,
+  type CategoryState,
 } from '../utils/budget-math.js';
 import { findBestResponse } from './financial-literacy.js';
 import { moduleMockApi } from '../modules/registry-api.js';
-import { parseDate, todayString, addDays } from '../utils/date.js';
+import type { PlannerDemo } from '../modules/planner/mock.js';
+import { todayString, addDays } from '../utils/date.js';
 import { calculatePayoff } from '../utils/payoff.js';
-import { calculateHealth, HEALTH_WINDOW_DAYS } from '../utils/health.js';
+import { buildInsights } from '../utils/insights.js';
 import type { DemoTransaction, DemoDebt, DemoSavingsGoal } from './mock-data.js';
 import type {
   Category,
@@ -155,6 +157,11 @@ function toSavingsGoal(g: DemoSavingsGoal): SavingsGoal {
 
 const demoPaydays = (): number[] => getDemoData().paydays ?? [];
 
+/** Days salary was recorded, which is when an early pay period starts. */
+const demoPaidOn = (): string[] => getDemoData().transactions
+  .filter((t) => t.type === 'income' && categoryById(t.category_id)?.name.toLowerCase() === 'salary')
+  .map((t) => t.date);
+
 function withCategory(item: BillItem): BillItem {
   const cat = categoryById(item.category_id);
   return { ...item, category_name: cat?.name, category_icon: cat?.icon };
@@ -167,18 +174,16 @@ async function getDashboard(): Promise<DashboardData> {
   const data = getDemoData();
   const now = new Date();
   const paydays = demoPaydays();
+  const paidOn = demoPaidOn();
 
   let totalIncome = 0, totalExpenses = 0, totalSaved = 0;
   const opening = openingTotal();
   let monthlyIncome = 0, monthlyExpenses = 0, monthlySaved = 0, budgetIncome = 0;
-  let windowIncome = 0, windowSpending = 0;
-  let windowStart: string | null = null;
-  const byCategory = new Map<number, number>();
   const trendMap: Record<string, { income: number; expenses: number; saved: number }> = {};
   const today = todayString(now);
-  const index = periodIndex(today, paydays);
-  const period = periodNumber(index, paydays);
-  const trendStart = periodStart(index - 5, paydays);
+  const index = periodIndex(today, paydays, paidOn);
+  const period = periodNumber(index, paydays, paidOn);
+  const trendStart = periodStart(index - 5, paydays, paidOn);
 
   for (const t of data.transactions) {
     // Money filed under a savings category is set aside, not spent; income
@@ -191,37 +196,18 @@ async function getDashboard(): Promise<DashboardData> {
     else totalExpenses += amount;
 
     if (kind === 'income' && t.date >= addDays(today, -30) && t.date <= today) budgetIncome += t.amount;
-    if (t.date > addDays(today, -HEALTH_WINDOW_DAYS) && t.date <= today) {
-      if (!windowStart || t.date < windowStart) windowStart = t.date;
-      if (kind === 'income') windowIncome += t.amount;
-      if (kind === 'expenses') windowSpending += t.amount;
-    }
     if (t.date >= period.start && t.date <= period.end) {
       if (kind === 'income') monthlyIncome += t.amount;
       else if (kind === 'saved') monthlySaved += amount;
-      else {
-        monthlyExpenses += t.amount;
-        if (t.category_id !== null) {
-          byCategory.set(t.category_id, (byCategory.get(t.category_id) || 0) + t.amount);
-        }
-      }
+      else monthlyExpenses += t.amount;
     }
 
     if (t.date >= trendStart) {
-      const key = periodAt(t.date, paydays).start;
+      const key = periodAt(t.date, paydays, paidOn).start;
       if (!trendMap[key]) trendMap[key] = { income: 0, expenses: 0, saved: 0 };
       trendMap[key][kind] += amount;
     }
   }
-
-  const spendingByCategory = [...byCategory.entries()]
-    .map(([catId, amount]) => {
-      const cat = categoryById(catId);
-      return { name: cat?.name || 'Uncategorized', icon: cat?.icon || '❔', amount };
-    })
-    .sort((a, b) => b.amount - a.amount)
-    .slice(0, 10)
-    .map((c, i) => ({ ...c, color: CHART_COLORS[i % CHART_COLORS.length] }));
 
   const monthlyTrend = Object.entries(trendMap)
     .sort(([a], [b]) => a.localeCompare(b))
@@ -245,17 +231,6 @@ async function getDashboard(): Promise<DashboardData> {
     .reduce((sum, d) => sum + (d.minimum_payment > 0
       ? Math.min(d.minimum_payment, d.current_balance)
       : d.current_balance * 0.05), 0);
-  const health = calculateHealth({
-    income: windowIncome,
-    spending: windowSpending,
-    spanDays: windowStart
-      ? Math.round((parseDate(today).getTime() - parseDate(windowStart).getTime()) / 86_400_000) + 1
-      : 0,
-    debtPayments,
-    overdueBills: pendingBills.filter((b: BillItem) => b.due_date && b.due_date < today).length,
-    cushion: Math.max(opening + totalIncome - totalExpenses, goalsSaved),
-  });
-
   const balance = opening + totalIncome - totalExpenses - totalSaved;
   const reserved = reservedTotals(
     demoStates(today),
@@ -272,8 +247,31 @@ async function getDashboard(): Promise<DashboardData> {
         (t) => t.debt_id === d.id && t.type === 'expense' && t.date.slice(0, 7) === today.slice(0, 7)),
     }));
 
+  const insights = buildInsights({
+    today,
+    paydays,
+    paidOn,
+    rows: data.transactions.map((t) => {
+      const cat = categoryById(t.category_id);
+      return {
+        date: t.date, type: t.type, amount: t.amount, category_id: t.category_id,
+        name: cat?.name ?? null, icon: cat?.icon ?? null, budget_group: cat?.budget_group ?? null,
+        from_reserve: !!t.reserve_id,
+      };
+    }),
+    limits: [...data.budgets]
+      .sort((a, b) => limitDate(a).localeCompare(limitDate(b)))
+      .map((b) => ({ category_id: b.category_id, amount: b.amount, rollover: !!b.rollover, date: limitDate(b) })),
+    balance,
+    setAside: demoReserves().reduce((sum, r) => sum + r.amount, 0),
+    bills: pendingBills.map((b: BillItem) => ({ amount: b.amount, due_date: b.due_date })),
+    debtPayments,
+    totalDebt: activeDebtsTotal,
+    moneyKept: Math.max(opening + totalIncome - totalExpenses, goalsSaved),
+  });
+
   return {
-    period: { ...period, next_payday: periodStart(index + 1, paydays), paydays },
+    period: { ...period, next_payday: periodStart(index + 1, paydays, paidOn), paydays },
     total_balance: balance,
     reserved,
     free_to_spend: Math.round((balance - reserved.total) * 100) / 100,
@@ -289,9 +287,12 @@ async function getDashboard(): Promise<DashboardData> {
     pending_bills_total: pendingBills.reduce((sum: number, item: BillItem) => sum + item.amount * (item.repeat_left || 1), 0),
     pending_bills_count: pendingBills.length,
     upcoming_bills: upcomingBills,
-    health_score: health.score,
-    health_factors: health.factors,
-    spending_by_category: spendingByCategory,
+    health_score: insights.health.score,
+    health_factors: insights.health.factors,
+    current: insights.current,
+    overall: insights.overall,
+    month_trend: insights.months,
+    spending_by_category: insights.current.categories.map((c, i) => ({ ...c, color: CHART_COLORS[i % CHART_COLORS.length] })),
     monthly_trend: monthlyTrend,
     recent_transactions: recentTransactions,
     active_debts_total: activeDebtsTotal,
@@ -351,7 +352,8 @@ function deleteCategory(id: number, moveTo?: number): Promise<{ message: string;
     const index = store.categories.findIndex((c) => c.id === id && c.type !== 'income');
     if (index === -1) throw new Error('Category not found');
     store.categories.splice(index, 1);
-    const records = [...store.transactions, ...(((store as any).bills ?? []) as BillItem[])];
+    const planned = (store.sections?.planner as PlannerDemo | undefined)?.items ?? [];
+    const records = [...store.transactions, ...(((store as any).bills ?? []) as BillItem[]), ...planned];
     for (const record of records) {
       if (record.category_id === id) record.category_id = moveTo ?? null;
     }
@@ -474,30 +476,36 @@ function limitsIn(period: { start: string; end: string }) {
     .sort((a, b) => limitDate(b).localeCompare(limitDate(a)));
 }
 
-/** The year, month and day a new limit for this period is filed under. */
-function filedUnder(start: string) {
-  const [year, month, start_day] = start.split('-').map(Number);
+/**
+ * The year, month and day a new limit for the period around `date` is filed
+ * under: its scheduled payday, which stays inside it however early pay arrives.
+ */
+function filedUnder(date: string) {
+  const paydays = demoPaydays();
+  const [year, month, start_day] = scheduledPayday(periodIndex(date, paydays, demoPaidOn()), paydays)
+    .split('-').map(Number);
   return { year, month, start_day };
 }
 
 function demoStates(date: string): CategoryState[] {
   const { budgets, transactions } = getDemoData();
   const paydays = demoPaydays();
+  const paidOn = demoPaidOn();
   const limits = [...budgets]
     .sort((a, b) => limitDate(a).localeCompare(limitDate(b)))
-    .map((b) => ({ ...b, rollover: !!b.rollover, period: periodIndex(limitDate(b), paydays) }));
+    .map((b) => ({ ...b, rollover: !!b.rollover, period: periodIndex(limitDate(b), paydays, paidOn) }));
   // Spending from money set aside by hand was never part of a limit.
   const spent = transactions
     .filter((t) => t.type === 'expense' && !t.reserve_id && t.category_id !== null)
-    .map((t) => ({ category_id: t.category_id!, total: t.amount, period: periodIndex(t.date, paydays) }));
-  return categoryStates(limits, spent, periodIndex(date, paydays));
+    .map((t) => ({ category_id: t.category_id!, total: t.amount, period: periodIndex(t.date, paydays, paidOn) }));
+  return categoryStates(limits, spent, periodIndex(date, paydays, paidOn));
 }
 
 function getBudgets(date?: string): Promise<BudgetsResponse> {
   return delay().then(() => {
     const day = date || todayString();
     const paydays = demoPaydays();
-    const period = periodAt(day, paydays);
+    const period = periodAt(day, paydays, demoPaidOn());
     const limits = limitsIn(period);
 
     const rows = demoStates(day).map((state) => {
@@ -541,7 +549,7 @@ function getBudgets(date?: string): Promise<BudgetsResponse> {
 function createBudget(data: CreateBudgetDTO): Promise<BudgetsResponse['data'][number]> {
   return delay().then(() => {
     const store = getDemoData();
-    const period = periodAt(data.date || todayString(), demoPaydays());
+    const period = periodAt(data.date || todayString(), demoPaydays(), demoPaidOn());
     let b = limitsIn(period).find((x) => x.category_id === data.category_id);
     if (b) {
       b.amount = data.amount;
@@ -559,12 +567,12 @@ function copyBudgets(date: string): Promise<{ copied: number }> {
   return delay().then(() => {
     const store = getDemoData();
     const paydays = demoPaydays();
-    const period = periodAt(date, paydays);
+    const period = periodAt(date, paydays, demoPaidOn());
     const latest = store.budgets.map(limitDate).filter((day) => day < period.start).sort().pop();
     if (!latest) return { copied: 0 };
     const present = new Set(limitsIn(period).map((b) => b.category_id));
     let copied = 0;
-    for (const b of limitsIn(periodAt(latest, paydays))) {
+    for (const b of limitsIn(periodAt(latest, paydays, demoPaidOn()))) {
       if (present.has(b.category_id)) continue;
       present.add(b.category_id);
       store.budgets.push({ ...b, id: store.nextIds.budget++, ...filedUnder(period.start) });
@@ -929,7 +937,12 @@ export const mockApi = {
     await delay();
     const store = getDemoData() as any;
     if (!store.bills) store.bills = [];
-    const item: BillItem = { ...data, id: Date.now(), status: 'pending', created_at: new Date().toISOString(), notes: data.notes ?? null, due_date: data.due_date ?? null, category_id: data.category_id ?? null };
+    const item: BillItem = {
+      ...data, id: Date.now(), status: 'pending', created_at: new Date().toISOString(), notes: data.notes ?? null,
+      due_date: data.due_date ?? null, category_id: data.category_id ?? null,
+      repeat_monthly: !!data.repeat_monthly, repeat_left: data.repeat_monthly ? data.repeat_left ?? null : null,
+      repeat_day: null, next_bill_id: null, paid_transaction_id: null,
+    };
     store.bills.push(item);
     saveDemoData();
     return withCategory(item);
@@ -988,6 +1001,11 @@ export const mockApi = {
       };
       store.bills.push(next);
       item.next_bill_id = next.id;
+      // A bill left out of a month's plan stays left out under its new number.
+      const planner = store.sections?.planner as PlannerDemo | undefined;
+      planner?.excluded.push(...planner.excluded
+        .filter((e) => e.source === 'bill' && e.ref_id === item.id)
+        .map((e) => ({ ...e, ref_id: next.id })));
     }
     let transaction: Transaction | null = null;
     if (createTransaction && item.amount > 0) {
