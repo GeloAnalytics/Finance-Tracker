@@ -94,7 +94,7 @@ function renderSummary(summary: DashboardData): string {
     ${scored ? renderHealthFactors(summary) : ''}
     <section class="stat-row">
       ${stat('wallet', 'Available to budget', peso(summary.budget_income), 'Received in the last 30 days')}
-      ${stat('bills', 'Bills to pay', peso(summary.pending_bills_total), `${summary.pending_bills_count} pending`)}
+      ${stat('bills', 'Bills to pay', peso(summary.pending_bills_total), `${summary.pending_bills_count} pending, all payments left`)}
       ${stat('debts', 'Total debt', peso(summary.active_debts_total), 'Active balances')}
       ${stat('savings', 'Savings progress', `${summary.savings_progress}%`, 'Across all goals')}
     </section>

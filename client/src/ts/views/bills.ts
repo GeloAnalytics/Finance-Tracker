@@ -29,7 +29,7 @@ export const renderBills = async () => {
     </div>
 
     <section class="stat-row">
-      <div class="stat"><div class="stat-label">Bills to pay</div><div class="stat-value" id="stat-pending-bills">—</div></div>
+      <div class="stat"><div class="stat-label">Bills to pay</div><div class="stat-value" id="stat-pending-bills">—</div><div class="stat-note">With every payment left on bills that end</div></div>
       <div class="stat"><div class="stat-label">Things to buy</div><div class="stat-value" id="stat-pending-buy">—</div></div>
     </section>
 
@@ -166,7 +166,8 @@ export const renderBills = async () => {
     if (!item.repeat_monthly) return '';
     // A paid item's count includes the payment just made.
     if (item.status === 'completed' || !item.repeat_left) return 'Repeats monthly';
-    return item.repeat_left === 1 ? 'Last payment' : `Monthly, ${item.repeat_left} payments left`;
+    if (item.repeat_left === 1) return 'Last payment';
+    return `Monthly, ${item.repeat_left} payments left, ${fmt(item.amount * item.repeat_left)} in total`;
   };
   const billWallet = billsModal.querySelector('#bill-wallet') as HTMLSelectElement;
   const showRecordOption = () => {

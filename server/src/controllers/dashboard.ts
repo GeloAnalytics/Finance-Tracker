@@ -114,7 +114,7 @@ export async function getDashboardSummary(req: Request, res: Response) {
       LIMIT 5
     `, [userId]);
     const pendingBillsTotal = await pool.query(`
-      SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*)::int AS count,
+      SELECT COALESCE(SUM(amount * COALESCE(repeat_left, 1)), 0) AS total, COUNT(*)::int AS count,
         COUNT(*) FILTER (WHERE due_date < $2::date)::int AS overdue
       FROM bills_and_items
       WHERE status = 'pending' AND item_type = 'bill' AND user_id = $1
