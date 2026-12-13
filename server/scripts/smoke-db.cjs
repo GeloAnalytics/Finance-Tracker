@@ -421,6 +421,9 @@ async function moneyPlanning() {
     { item_type: 'bill', name: 'Catering', amount: 900, due_date: today, category_id: id('Dining Out') }, 201);
   const rent = await call('post', '/bills', { item_type: 'bill', name: 'Rent', amount: 5000, due_date: today }, 201);
   const gift = await call('post', '/reserves', { name: 'Gift', amount: 1200 }, 201);
+  // Neither of these is due yet, so neither is held back.
+  await call('post', '/bills', { item_type: 'bill', name: 'Later', amount: 999, due_date: '2099-01-01' }, 201);
+  await call('post', '/bills', { item_type: 'bill', name: 'Someday', amount: 888 }, 201);
   let now = await summary();
   assert.deepEqual(now.reserved, { budgets: 4200, bills: 5200, set_aside: 1200, total: 10600 });
   assert.equal(now.free_to_spend, now.total_balance - 10600);

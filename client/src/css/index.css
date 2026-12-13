@@ -88,6 +88,7 @@ svg { display: block; flex-shrink: 0; }
 .page-subtitle { color: var(--color-ink-2); margin-top: var(--space-2xs); }
 .actions { display: flex; gap: var(--space-xs); flex-wrap: wrap; }
 .month-nav { align-items: center; }
+.category-shortcut { align-self: flex-start; }
 
 .demo-banner {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); flex-wrap: wrap;

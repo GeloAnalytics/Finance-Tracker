@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as client from '../utils/budget-math.js';
 import * as server from '../../../../server/src/services/budget-math';
-import { todayString } from '../utils/date.js';
+import { addDays, todayString } from '../utils/date.js';
 
 const store = new Map<string, string>();
 vi.stubGlobal('sessionStorage', {
@@ -39,7 +39,6 @@ describe('budget maths', () => {
     }
     for (const [date, day] of [['2027-01-31', 31], ['2026-12-05', 5], ['2028-01-30', 30]] as const) {
       expect(client.nextMonthlyDate(date, day)).toBe(server.nextMonthlyDate(date, day));
-      expect(client.monthEnd(date)).toBe(server.monthEnd(date));
     }
   });
 
@@ -71,6 +70,20 @@ describe('demo money planning', () => {
     const after = await mockApi.getDashboard();
     expect(after.total_balance).toBe(before.total_balance);
     expect(after.free_to_spend).toBeCloseTo(before.free_to_spend - 1000);
+  });
+
+  it('holds a bill back only once it is due', async () => {
+    const free = async () => (await mockApi.getDashboard()).free_to_spend;
+    const before = await free();
+    const bill = (name: string, due_date: string | null) =>
+      mockApi.createBill({ item_type: 'bill', name, amount: 700, due_date });
+    await bill('Later', addDays(todayString(), 1));
+    await bill('Someday', null);
+    expect(await free()).toBeCloseTo(before);
+    await bill('Today', todayString());
+    expect(await free()).toBeCloseTo(before - 700);
+    await bill('Late', addDays(todayString(), -3));
+    expect(await free()).toBeCloseTo(before - 1400);
   });
 
   it('spends set-aside money without using a limit, and gives it back on delete', async () => {

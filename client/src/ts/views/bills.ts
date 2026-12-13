@@ -6,6 +6,7 @@ import { createViewModal, removeViewModals } from '../utils/view-modal.js';
 import { fillWalletSelect, walletField, walletValue } from '../utils/wallet-select.js';
 import { askChoice } from '../utils/dialog.js';
 import { icon } from '../icons.js';
+import { categoryShortcut, wireCategoryShortcut } from '../utils/category-manager.js';
 import { peso } from '../utils/format.js';
 import type { BillItem, Category, CreateBillDTO } from '../types.js';
 
@@ -89,6 +90,7 @@ export const renderBills = async () => {
             <option value="">Uncategorized</option>
           </select>
           <span class="form-hint">The payment counts toward this category's budget.</span>
+          ${categoryShortcut()}
         </div>
         <div class="form-group">
           <label class="form-label" for="bill-notes">Notes (optional)</label>
@@ -134,6 +136,11 @@ export const renderBills = async () => {
       showToast('Failed to load categories', 'error');
     }
   };
+
+  wireCategoryShortcut(categorySelect, async () => {
+    await loadCategories();
+    void loadAll();
+  });
 
   // The record option only matters while an item is being marked as completed.
   const recordLine = billsModal.querySelector('#bill-record-line') as HTMLElement;

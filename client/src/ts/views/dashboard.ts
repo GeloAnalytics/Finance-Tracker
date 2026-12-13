@@ -62,7 +62,7 @@ function renderReserved(summary: DashboardData): string {
         : `Your balance less ${peso(reserved.total)} that is already spoken for.`}</p>
       ${reserved.total > 0 ? `<div class="rows">
         ${reserved.budgets ? line('Left in budget limits', 'This month’s limits you have not spent yet', reserved.budgets, '#budget') : ''}
-        ${reserved.bills ? line('Bills still to pay', 'Due this month and not covered by a limit', reserved.bills, '#bills') : ''}
+        ${reserved.bills ? line('Bills due now', 'Due today or overdue, and not covered by a limit', reserved.bills, '#bills') : ''}
         ${reserved.set_aside ? line('Set aside', 'Money you put away for something', reserved.set_aside, '#budget') : ''}
       </div>` : ''}
     </section>

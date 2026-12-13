@@ -1,7 +1,7 @@
 // Reads what budget-math needs from the database.
 import pool from '../db/connection';
 import { monthYearOf } from '../utils/dates';
-import { categoryStates, monthEnd, reservedTotals, CategoryState, Reserved } from './budget-math';
+import { categoryStates, reservedTotals, CategoryState, Reserved } from './budget-math';
 
 export async function loadCategoryStates(userId: number, month: number, year: number): Promise<CategoryState[]> {
   const limits = await pool.query(
@@ -28,10 +28,11 @@ export async function loadCategoryStates(userId: number, month: number, year: nu
 export async function loadReserved(userId: number, today: string): Promise<Reserved> {
   const { month, year } = monthYearOf(today);
   const states = await loadCategoryStates(userId, month, year);
+  // A bill is only held back once its due date arrives; one without a date never is.
   const bills = await pool.query(
     `SELECT category_id, amount FROM bills_and_items
-      WHERE user_id = $1 AND status = 'pending' AND item_type = 'bill' AND (due_date IS NULL OR due_date <= $2::date)`,
-    [userId, monthEnd(today)]
+      WHERE user_id = $1 AND status = 'pending' AND item_type = 'bill' AND due_date <= $2::date`,
+    [userId, today]
   );
   const setAside = await pool.query('SELECT COALESCE(SUM(amount), 0) AS total FROM reserves WHERE user_id = $1', [userId]);
   return reservedTotals(

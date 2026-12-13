@@ -7,7 +7,7 @@
 
 import { getDemoData, saveDemoData } from './mock-store.js';
 import { moneyMockApi, demoReserves, demoWallets, openingTotal } from './mock-money.js';
-import { categoryStates, monthEnd, nextMonthlyDate, reservedTotals, type CategoryState } from '../utils/budget-math.js';
+import { categoryStates, nextMonthlyDate, reservedTotals, type CategoryState } from '../utils/budget-math.js';
 import { findBestResponse } from './financial-literacy.js';
 import { moduleMockApi } from '../modules/registry-api.js';
 import { parseDate, todayString, addDays } from '../utils/date.js';
@@ -261,7 +261,7 @@ async function getDashboard(): Promise<DashboardData> {
   const reserved = reservedTotals(
     demoStates(month, year),
     pendingBills
-      .filter((b: BillItem) => !b.due_date || b.due_date <= monthEnd(today))
+      .filter((b: BillItem) => !!b.due_date && b.due_date <= today)
       .map((b: BillItem) => ({ category_id: b.category_id, amount: b.amount })),
     demoReserves().reduce((sum, r) => sum + r.amount, 0),
   );
