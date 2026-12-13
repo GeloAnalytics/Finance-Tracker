@@ -2,26 +2,67 @@
 // Demo mode has a copy in client/src/ts/utils/budget-math.ts; a client test
 // runs both on the same input.
 
+// A period runs from one payday to the day before the next. With no paydays
+// set, periods are calendar months, which is one payday on the 1st.
+
+export interface Period {
+  start: string;
+  end: string;
+}
+
+const payDays = (paydays: number[]) => (paydays.length ? [...paydays].sort((a, b) => a - b) : [1]);
+const isoDate = (date: Date) => date.toISOString().slice(0, 10);
+
+/**
+ * The first day of period number `index`. Periods are numbered through every
+ * month, so the ones either side are index - 1 and index + 1. A payday past
+ * the end of a short month falls on its last day.
+ */
+export function periodStart(index: number, paydays: number[]): string {
+  const days = payDays(paydays);
+  const months = Math.floor(index / days.length);
+  const year = Math.floor(months / 12);
+  const month = months - year * 12;
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return isoDate(new Date(Date.UTC(year, month, Math.min(days[index - months * days.length], last))));
+}
+
+/** The number of the period that `date` (YYYY-MM-DD) falls in. */
+export function periodIndex(date: string, paydays: number[]): number {
+  const [year, month] = date.split('-').map(Number);
+  const perMonth = payDays(paydays).length;
+  let index = (year * 12 + month) * perMonth - 1;
+  while (periodStart(index, paydays) > date) index--;
+  return index;
+}
+
+export function periodNumber(index: number, paydays: number[]): Period {
+  const next = new Date(`${periodStart(index + 1, paydays)}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() - 1);
+  return { start: periodStart(index, paydays), end: isoDate(next) };
+}
+
+export const periodAt = (date: string, paydays: number[]): Period =>
+  periodNumber(periodIndex(date, paydays), paydays);
+
 export interface LimitRow {
   category_id: number;
   amount: number;
-  month: number;
-  year: number;
   rollover: boolean;
+  period: number;
 }
 
 export interface SpentRow {
   category_id: number;
-  month: number;
-  year: number;
+  period: number;
   total: number;
 }
 
 export interface CategoryState {
   category_id: number;
-  /** This month's limit, 0 when none was set. */
+  /** This period's limit, 0 when none was set. */
   amount: number;
-  /** Left over from earlier months. */
+  /** Left over from earlier periods. */
   carried: number;
   spent: number;
   rollover: boolean;
@@ -38,29 +79,32 @@ export interface Reserved {
 }
 
 const round = (value: number) => Math.round(value * 100) / 100;
-const monthIndex = (year: number, month: number) => year * 12 + month - 1;
 
 /**
- * Each category's position in one month. A limit that carries over passes what
- * it did not spend to the next month, until a later limit turns that off.
- * Categories with neither a limit nor carried money are left out.
+ * Each category's position in one period. A limit that carries over passes what
+ * it did not spend to the next period, until a later limit turns that off.
+ * Categories with neither a limit nor carried money are left out. Should a
+ * period hold two limits for a category, the one listed last counts.
  */
-export function categoryStates(limits: LimitRow[], spent: SpentRow[], month: number, year: number): CategoryState[] {
-  const target = monthIndex(year, month);
+export function categoryStates(limits: LimitRow[], spent: SpentRow[], target: number): CategoryState[] {
   const byCategory = new Map<number, Map<number, LimitRow>>();
   for (const limit of limits) {
-    const months = byCategory.get(limit.category_id) ?? new Map<number, LimitRow>();
-    months.set(monthIndex(limit.year, limit.month), limit);
-    byCategory.set(limit.category_id, months);
+    const periods = byCategory.get(limit.category_id) ?? new Map<number, LimitRow>();
+    periods.set(limit.period, limit);
+    byCategory.set(limit.category_id, periods);
   }
-  const spentIn = new Map(spent.map(s => [`${s.category_id}:${monthIndex(s.year, s.month)}`, s.total]));
+  const spentIn = new Map<string, number>();
+  for (const row of spent) {
+    const key = `${row.category_id}:${row.period}`;
+    spentIn.set(key, round((spentIn.get(key) ?? 0) + row.total));
+  }
 
   const states: CategoryState[] = [];
-  for (const [categoryId, months] of byCategory) {
+  for (const [categoryId, periods] of byCategory) {
     let carried = 0;
     let rollover = false;
-    for (let i = Math.min(...months.keys()); i <= target; i++) {
-      const limit = months.get(i);
+    for (let i = Math.min(...periods.keys()); i <= target; i++) {
+      const limit = periods.get(i);
       if (limit) rollover = limit.rollover;
       const amount = limit?.amount ?? 0;
       const used = spentIn.get(`${categoryId}:${i}`) ?? 0;
@@ -75,7 +119,7 @@ export function categoryStates(limits: LimitRow[], spent: SpentRow[], month: num
 }
 
 /**
- * Money that is spoken for but not yet spent: what is left of the month's
+ * Money that is spoken for but not yet spent: what is left of the period's
  * limits, bills due today or overdue that no limit already covers, and
  * money set aside by hand.
  */

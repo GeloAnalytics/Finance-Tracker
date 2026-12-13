@@ -361,6 +361,17 @@ export async function initializeDatabase(): Promise<void> {
       ALTER TABLE bills_and_items ADD COLUMN IF NOT EXISTS repeat_left SMALLINT CHECK (repeat_left > 0);
     `);
 
+    // Pay periods (mirrors migrations/1786181568324).
+    await client.query(`
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS pay_days SMALLINT[];
+      -- The day of its month that a limit's pay period began, 1 for calendar months.
+      ALTER TABLE budgets ADD COLUMN IF NOT EXISTS start_day SMALLINT NOT NULL DEFAULT 1 CHECK (start_day BETWEEN 1 AND 31);
+      -- Two pay periods can begin in one month, so the day is part of what is unique.
+      ALTER TABLE budgets DROP CONSTRAINT IF EXISTS budgets_user_id_category_id_month_year_key;
+      ALTER TABLE budgets DROP CONSTRAINT IF EXISTS budgets_category_id_month_year_key;
+      CREATE UNIQUE INDEX IF NOT EXISTS budgets_user_category_period_key ON budgets (user_id, category_id, year, month, start_day);
+    `);
+
     // Optional deployment bootstrap for the developer/support account. The
     // password is supplied only as a bcrypt hash through the environment.
     const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();

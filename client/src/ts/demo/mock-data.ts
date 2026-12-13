@@ -31,6 +31,8 @@ export interface DemoBudget {
   amount: number;
   month: number;
   year: number;
+  /** The day its pay period began; 1 when not set. */
+  start_day?: number;
   rollover?: boolean;
 }
 
@@ -69,6 +71,7 @@ export interface DemoData {
   debts: DemoDebt[];
   savingsGoals: DemoSavingsGoal[];
   chatMessages: DemoChatMessage[];
+  paydays?: number[];
   /** Added later than the rest, so an older saved demo may not have them. */
   wallets?: { id: number; name: string; icon: string; opening_balance: number }[];
   transfers?: { id: number; from_wallet_id: number | null; to_wallet_id: number | null; amount: number; date: string; note: string | null }[];

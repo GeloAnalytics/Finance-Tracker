@@ -292,7 +292,7 @@ async function categoriesAndSync() {
   const utilities = await named('Utilities');
   assert.notEqual(utilities.id, shared, 'the account gets its own copy');
   assert.equal(utilities.use_count, 1, 'earlier records move to the copy');
-  assert.equal((await call('get', '/budgets?month=1&year=2030')).data[0].category_id, utilities.id);
+  assert.equal((await call('get', '/budgets?date=2030-01-01')).data[0].category_id, utilities.id);
   assert.equal((await list()).length, new Set((await list()).map(c => c.name)).size, 'copied once');
   await call('post', '/transactions', { type: 'expense', amount: 1, category_id: shared }, 400);
 
@@ -365,6 +365,65 @@ async function categoriesAndSync() {
   await initializeDatabase();
 }
 
+// Paid on the 15th and 30th: figures and limits follow the pay, not the month.
+async function payPeriods() {
+  const who = `pay_${Date.now()}`;
+  const signup = await request(app).post('/api/auth/register')
+    .send({ username: who, email: `${who}@example.com`, password: 'SmokeTest123!' });
+  assert.equal(signup.status, 201, JSON.stringify(signup.body));
+  const headers = { Authorization: `Bearer ${signup.body.token}`, 'X-Client-Date': today };
+  const call = async (method, path, body, status = 200) => {
+    const res = await request(app)[method](`/api${path}`).set(headers).send(body);
+    assert.equal(res.status, status, `${method.toUpperCase()} ${path}: ${res.status} ${JSON.stringify(res.body)}`);
+    return res.body;
+  };
+  const food = (await call('get', '/categories')).find(c => c.name === 'Dining Out').id;
+  const view = date => call('get', `/budgets?date=${date}`);
+  const limit = (amount, date, rollover = false) =>
+    call('post', '/budgets', { category_id: food, amount, date, rollover }, 201);
+  const spend = (amount, date) => call('post', '/transactions', { type: 'expense', amount, category_id: food, date }, 201);
+
+  // A limit set while going by the calendar.
+  const monthly = await limit(1000, '2030-12-01');
+  assert.deepEqual((await view('2030-12-13')).period, { start: '2030-12-01', end: '2030-12-31', paydays: [] });
+
+  for (const days of [[30, 30], [28, 30], [1, 2, 3], [0]]) await call('put', '/account/paydays', { days }, 400);
+  assert.deepEqual((await call('put', '/account/paydays', { days: [30, 15] })).days, [15, 30]);
+
+  await spend(100, '2030-11-30');
+  await spend(50, '2030-12-15');
+  let page = await view('2030-12-13');
+  assert.deepEqual(page.period, { start: '2030-11-30', end: '2030-12-14', paydays: [15, 30] });
+  assert.deepEqual(page.data.map(r => [r.amount, r.spent]), [[1000, 100]], 'the old limit falls in this pay period');
+  assert.equal((await limit(500, '2030-12-13', true)).id, monthly.id, 'changed in place, not added beside it');
+
+  page = await view('2030-12-20');
+  assert.deepEqual(page.data.map(r => [r.amount, r.carried, r.spent, r.id]), [[0, 400, 50, null]], 'the rest carries over');
+  assert.equal((await call('post', '/budgets/copy', { date: '2030-12-20' })).copied, 1);
+  assert.equal((await call('post', '/budgets/copy', { date: '2030-12-20' })).copied, 0);
+  await limit(700, '2030-12-31');
+  assert.equal((await view('2030-12-30')).data[0].amount, 700, 'two pay periods can begin in one month');
+  assert.equal((await view('2030-12-20')).data[0].amount, 500);
+  assert.equal((await view('2031-02-28')).period.start, '2031-02-28', 'the 30th falls on the last day of February');
+  assert.equal((await view('2031-02-27')).period.start, '2031-02-15');
+
+  // The Overview covers the pay period that today is in.
+  const summary = () => call('get', '/dashboard/summary');
+  const { period } = await summary();
+  assert.ok(period.start <= today && today <= period.end && period.next_payday > period.end);
+  const dayBefore = new Date(Date.parse(`${period.start}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  await call('post', '/transactions', { type: 'income', amount: 2500, date: period.start }, 201);
+  await call('post', '/transactions', { type: 'income', amount: 9999, date: dayBefore }, 201);
+  const now = await summary();
+  assert.deepEqual([now.monthly_income, now.budget_income], [2500, 2500]);
+  assert.equal(now.monthly_trend.find(t => t.start === period.start).income, 2500);
+  assert.ok(now.monthly_trend.some(t => t.income === 9999 && t.start < period.start));
+
+  assert.deepEqual((await call('get', '/account/export')).account.pay_days, [15, 30]);
+  assert.deepEqual((await call('put', '/account/paydays', { days: [] })).days, []);
+  assert.equal((await view('2030-12-13')).period.start, '2030-12-01');
+}
+
 // Wallets, set-aside money, carried-over limits, monthly bills and withdrawals.
 async function moneyPlanning() {
   const who = `plan_${Date.now()}`;
@@ -383,8 +442,7 @@ async function moneyPlanning() {
   const all = async () => (await call('get', '/transactions?limit=200')).data;
   const summary = () => call('get', '/dashboard/summary');
   const [year, month] = today.split('-').map(Number);
-  const before = month === 1 ? { month: 12, year: year - 1 } : { month: month - 1, year };
-  const lastMonth = `${before.year}-${String(before.month).padStart(2, '0')}-15`;
+  const lastMonth = month === 1 ? `${year - 1}-12-15` : `${year}-${String(month - 1).padStart(2, '0')}-15`;
 
   // ── Wallets ──────────────────────────────────────────────────────
   const cash = await call('post', '/wallets', { name: 'Cash', opening_balance: 1000 }, 201);
@@ -402,15 +460,15 @@ async function moneyPlanning() {
   assert.equal((await all()).find(t => t.amount === 300).wallet_name, 'Cash');
 
   // ── Limits that carry over ───────────────────────────────────────
-  await call('post', '/budgets', { category_id: id('Transportation'), amount: 2000, ...before, rollover: true }, 201);
-  await call('post', '/budgets', { category_id: id('Dining Out'), amount: 1000, ...before }, 201);
+  await call('post', '/budgets', { category_id: id('Transportation'), amount: 2000, date: lastMonth, rollover: true }, 201);
+  await call('post', '/budgets', { category_id: id('Dining Out'), amount: 1000, date: lastMonth }, 201);
   await call('post', '/transactions', { type: 'expense', amount: 500, category_id: id('Transportation'), date: lastMonth }, 201);
-  const view = async () => (await call('get', `/budgets?month=${month}&year=${year}`)).data;
+  const view = async () => (await call('get', `/budgets?date=${today}`)).data;
   let rows = await view();
   assert.deepEqual(rows.map(r => [r.category_name, r.amount, r.carried, r.id]), [['Transportation', 0, 1500, null]],
     'only the limit that carries over reaches this month');
-  assert.equal((await call('post', '/budgets/copy', { month, year })).copied, 2);
-  assert.equal((await call('post', '/budgets/copy', { month, year })).copied, 0, 'copying twice adds nothing');
+  assert.equal((await call('post', '/budgets/copy', { date: today })).copied, 2);
+  assert.equal((await call('post', '/budgets/copy', { date: today })).copied, 0, 'copying twice adds nothing');
   rows = await view();
   assert.deepEqual(rows.map(r => [r.category_name, r.amount, r.carried, r.spent]),
     [['Transportation', 2000, 1500, 0], ['Dining Out', 1000, 0, 300]]);
@@ -594,6 +652,7 @@ async function main() {
   await rateLimits();
   await categoriesAndSync();
   await moneyPlanning();
+  await payPeriods();
 
   const name = `smoke_${Date.now()}`;
   const registration = await request(app)
@@ -638,7 +697,7 @@ async function main() {
   const [year, month] = today.split('-').map(Number);
   const budget = await call('post', '/budgets',
     { category_id: category('Debt Payment').id, amount: 3000, month, year }, 201);
-  const budgets = await call('get', `/budgets?month=${month}&year=${year}`);
+  const budgets = await call('get', `/budgets?date=${today}`);
   assert.equal(budgets.groups.savings.spent, 1200);
   await call('delete', `/budgets/${budget.id}`);
 

@@ -1,9 +1,10 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
-import { getToday, monthYearOf } from '../utils/dates';
+import { getToday } from '../utils/dates';
 import { userIdOf } from '../utils/user';
 import { ensureUserCategories } from '../services/categories';
-import { loadCategoryStates } from '../services/reserved';
+import { loadCategoryStates, loadPaydays, LIMIT_DATE } from '../services/reserved';
+import { periodAt } from '../services/budget-math';
 
 export const ALLOWED_BUDGET_GROUPS = ['needs', 'wants', 'tithes', 'savings', 'debt_payments'] as const;
 
@@ -117,33 +118,38 @@ export async function updateAllocation(req: Request, res: Response) {
   }
 }
 
-// GET /api/budgets?month=&year=
+/** The pay period around a date, today when none is given. */
+async function periodFor(req: Request, userId: number, date: unknown) {
+  const paydays = await loadPaydays(userId);
+  const day = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date))
+    ? date : getToday(req);
+  return { paydays, day, period: periodAt(day, paydays) };
+}
+
+// GET /api/budgets?date=  (any day in the wanted pay period)
 export async function getBudgets(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
-    const current = monthYearOf(getToday(req));
-    const month = parseInt(req.query.month as string) || current.month;
-    const year = parseInt(req.query.year as string) || current.year;
+    const { paydays, day, period } = await periodFor(req, userId, req.query.date);
 
     // Get user custom or default allocations
     const allocations = await fetchUserAllocations(userId);
 
     // Each category's limit, what carried over to it, and what was spent.
-    const states = await loadCategoryStates(userId, month, year);
+    const states = await loadCategoryStates(userId, paydays, day);
     const details = await pool.query(
-      `SELECT c.id AS category_id, c.name AS category_name, c.icon AS category_icon, c.budget_group, b.id
+      `SELECT DISTINCT ON (c.budget_group, c.name, c.id)
+              c.id AS category_id, c.name AS category_name, c.icon AS category_icon, c.budget_group, b.id
          FROM categories c
-         LEFT JOIN budgets b ON b.category_id = c.id AND b.user_id = $3 AND b.month = $1 AND b.year = $2
+         LEFT JOIN budgets b ON b.category_id = c.id AND b.user_id = $3
+          AND make_date(b.year, b.month, b.start_day) BETWEEN $1::date AND $2::date
         WHERE c.id = ANY($4::int[])
-        ORDER BY c.budget_group, c.name`,
-      [month, year, userId, states.map(s => s.category_id)]
+        ORDER BY c.budget_group, c.name, c.id, b.year DESC, b.month DESC, b.start_day DESC`,
+      [period.start, period.end, userId, states.map(s => s.category_id)]
     );
     const rows = details.rows.map((d: any) => {
       const state = states.find(s => s.category_id === d.category_id)!;
-      return {
-        ...d, month, year,
-        amount: state.amount, carried: state.carried, spent: state.spent, rollover: state.rollover,
-      };
+      return { ...d, amount: state.amount, carried: state.carried, spent: state.spent, rollover: state.rollover };
     });
 
     const totalBudget = rows.reduce((sum: number, b: any) => sum + b.amount, 0);
@@ -170,8 +176,7 @@ export async function getBudgets(req: Request, res: Response) {
 
     res.json({
       data: rows,
-      month,
-      year,
+      period: { ...period, paydays },
       total_budget: totalBudget,
       allocations,
       groups: groupsSummary,
@@ -182,19 +187,38 @@ export async function getBudgets(req: Request, res: Response) {
   }
 }
 
-// POST /api/budgets
+/** The limit a category already has within a period, if any. */
+async function limitIn(userId: number, categoryId: number, period: { start: string; end: string }) {
+  const result = await pool.query(
+    `SELECT id FROM budgets
+      WHERE user_id = $1 AND category_id = $2 AND ${LIMIT_DATE} BETWEEN $3::date AND $4::date
+      ORDER BY ${LIMIT_DATE} DESC LIMIT 1`,
+    [userId, categoryId, period.start, period.end]
+  );
+  return result.rows[0]?.id as number | undefined;
+}
+
+// POST /api/budgets: set a category's limit for the pay period around `date`.
 export async function createBudget(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
-    const { category_id, amount, month, year, rollover } = req.body;
+    const { category_id, amount, date, rollover } = req.body;
+    const { period } = await periodFor(req, userId, date);
+    const existing = await limitIn(userId, category_id, period);
+    const [year, month, startDay] = period.start.split('-').map(Number);
 
-    const result = await pool.query(`
-      INSERT INTO budgets (user_id, category_id, amount, month, year, rollover)
-      VALUES ($1, $2, $3, $4, $5, COALESCE($6::boolean, FALSE))
-      ON CONFLICT (user_id, category_id, month, year)
-      DO UPDATE SET amount = $3, rollover = COALESCE($6::boolean, budgets.rollover), updated_at = NOW()
-      RETURNING *
-    `, [userId, category_id, amount, month, year, rollover ?? null]);
+    const result = existing
+      ? await pool.query(
+        `UPDATE budgets SET amount = $3, rollover = COALESCE($4::boolean, rollover), updated_at = NOW()
+          WHERE id = $1 AND user_id = $2 RETURNING id`,
+        [existing, userId, amount, rollover ?? null])
+      : await pool.query(
+        `INSERT INTO budgets (user_id, category_id, amount, month, year, start_day, rollover)
+         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::boolean, FALSE))
+         ON CONFLICT (user_id, category_id, year, month, start_day)
+         DO UPDATE SET amount = $3, rollover = COALESCE($7::boolean, budgets.rollover), updated_at = NOW()
+         RETURNING id`,
+        [userId, category_id, amount, month, year, startDay, rollover ?? null]);
 
     const full = await pool.query(`
       SELECT b.*, c.name as category_name, c.icon as category_icon, c.budget_group
@@ -209,20 +233,31 @@ export async function createBudget(req: Request, res: Response) {
   }
 }
 
-// POST /api/budgets/copy: give this month the limits of the latest earlier one.
-// Limits already set for this month are kept.
+// POST /api/budgets/copy: give a pay period the limits of the latest earlier
+// one that has any. Limits already set for the period are kept.
 export async function copyBudgets(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
-    const { month, year } = req.body;
+    const { paydays, period } = await periodFor(req, userId, req.body.date);
+    const latest = await pool.query(
+      `SELECT TO_CHAR(MAX(${LIMIT_DATE}), 'YYYY-MM-DD') AS date FROM budgets
+        WHERE user_id = $1 AND ${LIMIT_DATE} < $2::date`,
+      [userId, period.start]
+    );
+    if (!latest.rows[0]?.date) return res.json({ copied: 0 });
+    const from = periodAt(latest.rows[0].date, paydays);
+    const [year, month, startDay] = period.start.split('-').map(Number);
+
     const result = await pool.query(
-      `INSERT INTO budgets (user_id, category_id, amount, month, year, rollover)
-       SELECT user_id, category_id, amount, $2::int, $3::int, rollover FROM budgets
-        WHERE user_id = $1 AND year * 12 + month =
-          (SELECT MAX(year * 12 + month) FROM budgets WHERE user_id = $1 AND year * 12 + month < $3::int * 12 + $2::int)
-       ON CONFLICT (user_id, category_id, month, year) DO NOTHING
+      `INSERT INTO budgets (user_id, category_id, amount, month, year, start_day, rollover)
+       SELECT DISTINCT ON (category_id) user_id, category_id, amount, $2::int, $3::int, $4::int, rollover FROM budgets b
+        WHERE user_id = $1 AND ${LIMIT_DATE} BETWEEN $5::date AND $6::date
+          AND NOT EXISTS (SELECT 1 FROM budgets x WHERE x.user_id = b.user_id AND x.category_id = b.category_id
+                AND make_date(x.year, x.month, x.start_day) BETWEEN $7::date AND $8::date)
+        ORDER BY category_id, year DESC, month DESC, start_day DESC
+       ON CONFLICT DO NOTHING
        RETURNING id`,
-      [userId, month, year]
+      [userId, month, year, startDay, from.start, from.end, period.start, period.end]
     );
     res.json({ copied: result.rows.length });
   } catch (err: any) {

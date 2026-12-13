@@ -1,13 +1,14 @@
 import { api } from '../api.js';
 import { showToast } from '../main.js';
 import { escapeHtml } from '../utils/sanitize.js';
-import { todayString } from '../utils/date.js';
+import { addDays, todayString } from '../utils/date.js';
+import { openPaydayDialog, periodLabel } from '../utils/paydays.js';
 import { icon } from '../icons.js';
 import { peso } from '../utils/format.js';
 import { categoryShortcut, openCategoryManager, wireCategoryShortcut } from '../utils/category-manager.js';
 import { removeViewModals } from '../utils/view-modal.js';
 import { mountSetAside } from './set-aside.js';
-import type { Budget, BudgetAllocation, BudgetGroupKey, Category } from '../types.js';
+import type { Budget, BudgetAllocation, BudgetGroupKey, Category, PayPeriod } from '../types.js';
 
 const GROUP_META: Record<BudgetGroupKey, { label: string; color: string }> = {
   needs: { label: 'Needs', color: 'var(--color-group-needs)' },
@@ -30,14 +31,15 @@ export const renderBudget = async () => {
         <p class="page-subtitle">Split your income into groups, then cap each category.</p>
       </div>
       <div class="actions">
+        <button type="button" class="btn btn-secondary" id="btn-paydays">${icon('edit')}Paydays</button>
         <button type="button" class="btn btn-secondary" id="btn-categories">${icon('tags')}Categories</button>
         <button type="button" class="btn btn-secondary" id="btn-configure-allocation">${icon('sliders')}Allocations</button>
       </div>
     </div>
 
     <section class="stat-row" id="budget-stats">
-      <div class="stat"><div class="stat-label">Income to budget</div><div class="stat-value" id="budget-income">…</div><div class="stat-note">Received in the last 30 days</div></div>
-      <div class="stat"><div class="stat-label">Total of limits</div><div class="stat-value" id="budget-total">…</div><div class="stat-note">Chosen month</div></div>
+      <div class="stat"><div class="stat-label">Income to budget</div><div class="stat-value" id="budget-income">…</div><div class="stat-note" id="budget-income-note">Received in the last 30 days</div></div>
+      <div class="stat"><div class="stat-label">Total of limits</div><div class="stat-value" id="budget-total">…</div><div class="stat-note" id="budget-total-note">Chosen month</div></div>
       <div class="stat"><div class="stat-label">Over budget</div><div class="stat-value" id="budget-over">—</div><div class="stat-note">Categories</div></div>
       <div class="stat"><div class="stat-label">Free to spend</div><div class="stat-value" id="budget-free">…</div><div class="stat-note" id="budget-reserved">Balance less what is reserved</div></div>
     </section>
@@ -55,12 +57,12 @@ export const renderBudget = async () => {
       <div class="card-head">
         <h3>Category limits</h3>
         <div class="actions month-nav">
-          <button type="button" class="icon-btn" id="btn-prev-month" aria-label="Previous month" title="Previous month">${icon('previous')}</button>
+          <button type="button" class="icon-btn" id="btn-prev-month" aria-label="Previous period" title="Previous">${icon('previous')}</button>
           <span id="budget-period" class="amount"></span>
-          <button type="button" class="icon-btn" id="btn-next-month" aria-label="Next month" title="Next month">${icon('next')}</button>
+          <button type="button" class="icon-btn" id="btn-next-month" aria-label="Next period" title="Next">${icon('next')}</button>
         </div>
         <div class="actions">
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-budget">Copy last month</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-budget">Copy previous</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-suggest-budget">Suggest amounts</button>
           <button type="button" class="btn btn-primary btn-sm" id="btn-add-limit">${icon('add', 16)}Add limit</button>
         </div>
@@ -114,12 +116,12 @@ export const renderBudget = async () => {
             ${categoryShortcut()}
           </div>
           <div class="form-group">
-            <label class="form-label" for="budget-limit-amount">Monthly limit (₱)</label>
+            <label class="form-label" for="budget-limit-amount" id="budget-limit-amount-label">Monthly limit (₱)</label>
             <input type="number" inputmode="decimal" class="form-input" id="budget-limit-amount" step="0.01" min="0.01" placeholder="0.00" required>
           </div>
           <label class="check-line">
             <input type="checkbox" id="budget-limit-rollover">
-            <span>Carry what is left over into next month</span>
+            <span id="budget-limit-rollover-label">Carry what is left over into next month</span>
           </label>
           <div class="form-actions">
             <button type="button" class="btn btn-ghost" id="budget-limit-cancel">Cancel</button>
@@ -133,12 +135,19 @@ export const renderBudget = async () => {
   // ── State ────────────────────────────────────────────────────────────────
   let currentAllocations: BudgetAllocation[] = [];
   let currentBudgets: Budget[] = [];
-  let [year, month] = todayString().split('-').map(Number);
-  const showPeriod = () => {
-    document.getElementById('budget-period')!.textContent =
-      new Date(year, month - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  // Any day in the period on show; the reply says where that period starts and ends.
+  let viewDate = todayString();
+  let period: PayPeriod | null = null;
+  const byPay = () => !!period?.paydays.length;
+  const showPeriod = (shown: PayPeriod) => {
+    period = shown;
+    const set = (id: string, text: string) => { document.getElementById(id)!.textContent = text; };
+    set('budget-period', periodLabel(shown));
+    set('budget-income-note', byPay() ? 'Received this pay period' : 'Received in the last 30 days');
+    set('budget-total-note', byPay() ? 'Chosen pay period' : 'Chosen month');
+    set('budget-limit-amount-label', byPay() ? 'Limit for each pay period (₱)' : 'Monthly limit (₱)');
+    set('budget-limit-rollover-label', `Carry what is left over into the next ${byPay() ? 'pay period' : 'month'}`);
   };
-  showPeriod();
 
   // ── Helpers ──────────────────────────────────────────────────────────────
   const fmt = peso;
@@ -177,7 +186,7 @@ export const renderBudget = async () => {
   // ── Load Budgets ─────────────────────────────────────────────────────────
   const loadBudgets = async () => {
     try {
-      const [data, summary] = await Promise.all([api.getBudgets(month, year), api.getDashboard().catch(() => null)]);
+      const [data, summary] = await Promise.all([api.getBudgets(viewDate), api.getDashboard().catch(() => null)]);
       const list = document.getElementById('budget-list');
       const incomeEl = document.getElementById('budget-income');
       const totalEl = document.getElementById('budget-total');
@@ -185,6 +194,7 @@ export const renderBudget = async () => {
       if (!list || !incomeEl || !totalEl || !overEl) return; // navigated away
 
       currentBudgets = data.data ?? [];
+      showPeriod(data.period);
       incomeEl.textContent = summary ? fmt(summary.budget_income) : 'N/A';
       totalEl.textContent = fmt(data.total_budget ?? 0);
       document.getElementById('budget-free')!.textContent = summary ? fmt(summary.free_to_spend) : 'N/A';
@@ -192,7 +202,7 @@ export const renderBudget = async () => {
         summary ? `${fmt(summary.reserved.total)} is reserved` : 'Balance less what is reserved';
 
       if (currentBudgets.length === 0) {
-        list.innerHTML = '<div class="empty-state">No limits for this month. Use “Add limit”, or “Copy last month”.</div>';
+        list.innerHTML = `<div class="empty-state">No limits for this ${byPay() ? 'pay period' : 'month'}. Use “Add limit”, or “Copy previous”.</div>`;
         overEl.textContent = '—';
         return;
       }
@@ -309,8 +319,8 @@ export const renderBudget = async () => {
     }
     limitSave.disabled = true;
     try {
-      // The server upserts on (category, month, year), so this also edits.
-      await api.createBudget({ category_id: categoryId, amount, month, year, rollover: limitRollover.checked });
+      // A category has one limit a period, so this also edits.
+      await api.createBudget({ category_id: categoryId, amount, date: viewDate, rollover: limitRollover.checked });
       closeLimitModal();
       showToast('Limit saved', 'success');
       await loadBudgets();
@@ -321,22 +331,24 @@ export const renderBudget = async () => {
     }
   });
 
-  // ── Month and set-aside money ────────────────────────────────────────────
-  const changeMonth = (step: number) => {
-    const target = new Date(year, month - 1 + step, 1);
-    year = target.getFullYear();
-    month = target.getMonth() + 1;
-    showPeriod();
+  // ── Period, paydays and set-aside money ──────────────────────────────────
+  const changePeriod = (step: -1 | 1) => {
+    if (!period) return;
+    viewDate = step < 0 ? addDays(period.start, -1) : addDays(period.end, 1);
+    period = null; // until the new one loads, so a second press is not counted twice
     suggestionEl().classList.add('hidden');
     void loadBudgets();
   };
-  document.getElementById('btn-prev-month')?.addEventListener('click', () => changeMonth(-1));
-  document.getElementById('btn-next-month')?.addEventListener('click', () => changeMonth(1));
+  document.getElementById('btn-prev-month')?.addEventListener('click', () => changePeriod(-1));
+  document.getElementById('btn-next-month')?.addEventListener('click', () => changePeriod(1));
+  document.getElementById('btn-paydays')?.addEventListener('click', () => {
+    if (period) openPaydayDialog(period.paydays, () => void renderBudget());
+  });
 
   document.getElementById('btn-copy-budget')?.addEventListener('click', async () => {
     try {
-      const { copied } = await api.copyBudgets(month, year);
-      showToast(copied ? `Copied ${copied} limit${copied === 1 ? '' : 's'}` : 'Nothing to copy from an earlier month', copied ? 'success' : 'info');
+      const { copied } = await api.copyBudgets(viewDate);
+      showToast(copied ? `Copied ${copied} limit${copied === 1 ? '' : 's'}` : 'Nothing earlier to copy', copied ? 'success' : 'info');
       await loadBudgets();
     } catch {
       showToast('Failed to copy limits', 'error');
@@ -478,7 +490,7 @@ export const renderBudget = async () => {
       }
       const [{ suggestion, categories }, budgets] = await Promise.all([
         api.suggestBudgets(income),
-        api.getBudgets(month, year),
+        api.getBudgets(viewDate),
       ]);
       panel.innerHTML = `
         <p style="margin-bottom: var(--space-sm);">Based on <strong>${fmt(income)}</strong> of income and your allocations:</p>

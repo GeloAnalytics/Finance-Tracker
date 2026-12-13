@@ -1,6 +1,8 @@
 import pool from '../db/connection';
 import { GoogleGenAI } from '@google/genai';
-import { getToday, monthYearOf } from '../utils/dates';
+import { getToday } from '../utils/dates';
+import { loadCategoryStates, loadPaydays } from './reserved';
+import { periodAt, Period } from './budget-math';
 
 // Tried in this order. The lighter model goes first as it is less likely to be overloaded.
 const DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash'];
@@ -36,15 +38,22 @@ async function generateWithFallback(
 }
 
 export async function getFinancialContext(userId: number, today: string): Promise<string> {
+  const paydays = await loadPaydays(userId).catch(() => []);
+  const period = periodAt(today, paydays);
   const [finances, debts, savings, budget] = await Promise.all([
-    analyzeUserFinances(userId, today),
+    analyzeUserFinances(userId, period),
     analyzeUserDebts(userId),
     analyzeUserSavings(userId),
-    analyzeUserBudget(userId, today)
+    analyzeUserBudget(userId, paydays, today)
   ]);
+  const schedule = paydays.length
+    ? `The user is paid on day ${paydays.join(' and ')} of each month and budgets each pay on its own. "This period" runs from one payday to the next, so judge spending against the pay that started it, not against the calendar month.`
+    : 'Figures "this period" cover the calendar month.';
 
   return `
 --- USER FINANCIAL CONTEXT ---
+Today is ${today}. This period is ${period.start} to ${period.end}. ${schedule}
+
 FINANCES:
 ${finances}
 
@@ -131,17 +140,15 @@ When answering the user's question, reference their actual data if it's relevant
   }
 }
 
-async function analyzeUserFinances(userId: number, today: string): Promise<string> {
+async function analyzeUserFinances(userId: number, period: Period): Promise<string> {
   try {
-    const { month, year } = monthYearOf(today);
-
     const monthly = await pool.query(`
       SELECT CASE WHEN c.budget_group = 'savings' THEN CASE WHEN t.type = 'expense' THEN 'saved' ELSE 'withdrawn' END ELSE t.type END AS kind,
         COALESCE(SUM(t.amount), 0) AS total
       FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
-      WHERE EXTRACT(MONTH FROM t.date) = $1 AND EXTRACT(YEAR FROM t.date) = $2 AND t.user_id = $3
+      WHERE t.date BETWEEN $1::date AND $2::date AND t.user_id = $3
       GROUP BY 1
-    `, [month, year, userId]);
+    `, [period.start, period.end, userId]);
 
     let income = 0, expenses = 0, saved = 0;
     monthly.rows.forEach((r: any) => {
@@ -151,11 +158,11 @@ async function analyzeUserFinances(userId: number, today: string): Promise<strin
     });
 
     if (income === 0 && expenses === 0 && saved === 0) {
-      return `No transactions recorded yet this month.`;
+      return `No transactions recorded yet this period.`;
     }
 
     const savingsRate = income > 0 ? ((income - expenses) / income * 100) : 0;
-    return `This month's income: ₱${income.toLocaleString()}, expenses: ₱${expenses.toLocaleString()}, set aside in savings and investments: ₱${saved.toLocaleString()} (not counted as spending), not spent: ₱${(income - expenses).toLocaleString()} (${savingsRate.toFixed(1)}% savings rate).\n`;
+    return `This period's income: ₱${income.toLocaleString()}, expenses: ₱${expenses.toLocaleString()}, set aside in savings and investments: ₱${saved.toLocaleString()} (not counted as spending), not spent: ₱${(income - expenses).toLocaleString()} (${savingsRate.toFixed(1)}% savings rate).\n`;
   } catch {
     return `Could not fetch finance data.`;
   }
@@ -197,24 +204,20 @@ async function analyzeUserSavings(userId: number): Promise<string> {
   }
 }
 
-async function analyzeUserBudget(userId: number, today: string): Promise<string> {
+async function analyzeUserBudget(userId: number, paydays: number[], today: string): Promise<string> {
   try {
-    const { month, year } = monthYearOf(today);
-
-    const budgets = await pool.query(`
-      SELECT b.amount as budget, c.name, COALESCE(s.total, 0) as spent
-      FROM budgets b JOIN categories c ON b.category_id = c.id
-      LEFT JOIN (SELECT category_id, SUM(amount) as total FROM transactions
-        WHERE type='expense' AND EXTRACT(MONTH FROM date)=$1 AND EXTRACT(YEAR FROM date)=$2 AND user_id = $3 GROUP BY category_id
-      ) s ON b.category_id = s.category_id WHERE b.month=$1 AND b.year=$2 AND b.user_id = $3 ORDER BY c.name
-    `, [month, year, userId]);
-    if (budgets.rows.length === 0) {
-      return `No budgets set for this month.`;
+    const states = await loadCategoryStates(userId, paydays, today);
+    if (states.length === 0) {
+      return `No budgets set for this period.`;
     }
-    let response = `Monthly Budget Status:\n`;
-    budgets.rows.forEach((b: any) => {
-      const pct = parseFloat(b.budget) > 0 ? (parseFloat(b.spent) / parseFloat(b.budget) * 100) : 0;
-      response += `- ${b.name}: ₱${parseFloat(b.spent).toLocaleString()} / ₱${parseFloat(b.budget).toLocaleString()} (${pct.toFixed(0)}%)\n`;
+    const names = await pool.query('SELECT id, name FROM categories WHERE id = ANY($1::int[])',
+      [states.map(s => s.category_id)]);
+    let response = `Budget status this period:\n`;
+    states.forEach(state => {
+      const name = names.rows.find((c: any) => c.id === state.category_id)?.name ?? 'Category';
+      const available = state.amount + state.carried;
+      const pct = available > 0 ? (state.spent / available * 100) : 0;
+      response += `- ${name}: ₱${state.spent.toLocaleString()} / ₱${available.toLocaleString()} (${pct.toFixed(0)}%)\n`;
     });
     return response;
   } catch {

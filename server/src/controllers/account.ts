@@ -46,12 +46,25 @@ async function passwordMatches(userId: number, password: string): Promise<{ ok: 
   return { ok: await bcrypt.compare(password, row.password_hash), role: row.role };
 }
 
+// PUT /api/account/paydays: the days that pay periods start on.
+export async function setPaydays(req: Request, res: Response) {
+  try {
+    const days = [...(req.body.days as number[])].sort((a, b) => a - b);
+    await pool.query('UPDATE users SET pay_days = $2, updated_at = NOW() WHERE id = $1',
+      [userIdOf(req), days.length ? days : null]);
+    res.json({ days });
+  } catch (err: any) {
+    console.error('Error saving paydays:', err.message);
+    res.status(500).json({ error: 'Could not save your paydays' });
+  }
+}
+
 // GET /api/account/export: everything stored for the account, as one JSON file.
 export async function exportAccount(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
     const account = await pool.query(
-      'SELECT id, username, email, role, created_at FROM users WHERE id = $1',
+      'SELECT id, username, email, role, pay_days, created_at FROM users WHERE id = $1',
       [userId]
     );
     const data: Record<string, unknown[]> = {};
