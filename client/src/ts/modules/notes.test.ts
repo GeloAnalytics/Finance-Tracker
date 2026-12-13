@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The Notes page against the demo API, and the Budget planner page with it.
+// The Notes page against the demo API.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../main.js', () => ({ showToast: vi.fn() }));
@@ -8,7 +8,6 @@ import { showToast } from '../main.js';
 import { $, fill, submit, text, until } from '../test/dom';
 import { findLinks, linkify } from './notes/links';
 import { renderNotes } from './notes/view';
-import { renderPlanner } from './planner/view';
 
 describe('links in a note', () => {
   it('links web addresses without the punctuation around them', () => {
@@ -65,15 +64,5 @@ describe('pages', () => {
     expect(editor().classList.contains('hidden')).toBe(false);
     $<HTMLButtonElement>('.modal-overlay:not(.hidden) .modal-header [data-modal-close]').click();
     expect(editor().classList.contains('hidden')).toBe(true);
-  });
-
-  it('shows the month ahead and takes a new planned line', async () => {
-    await renderPlanner();
-    await until(() => expect(text($('#plan-body'))).toContain('Planned spending'));
-    fill($('.plan-add[data-kind="expense"] [name="name"]'), 'School fees <b>');
-    fill($('.plan-add[data-kind="expense"] [name="amount"]'), '4200');
-    submit($<HTMLFormElement>('.plan-add[data-kind="expense"]'));
-    await until(() => expect(text($('#plan-body'))).toContain('School fees <b>'));
-    expect($('#plan-body').querySelector('b')).toBeNull();
   });
 });

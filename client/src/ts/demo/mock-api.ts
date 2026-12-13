@@ -352,8 +352,7 @@ function deleteCategory(id: number, moveTo?: number): Promise<{ message: string;
     const index = store.categories.findIndex((c) => c.id === id && c.type !== 'income');
     if (index === -1) throw new Error('Category not found');
     store.categories.splice(index, 1);
-    const planned = (store.sections?.planner as PlannerDemo | undefined)?.items ?? [];
-    const records = [...store.transactions, ...(((store as any).bills ?? []) as BillItem[]), ...planned];
+    const records = [...store.transactions, ...(((store as any).bills ?? []) as BillItem[])];
     for (const record of records) {
       if (record.category_id === id) record.category_id = moveTo ?? null;
     }

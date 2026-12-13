@@ -10,5 +10,4 @@ export const MODULE_ROUTES: { route: string; load: () => Promise<Render> }[] = [
   { route: 'meals', load: () => import('./meals/view.js').then((m) => m.renderMeals) },
   { route: 'cookbook', load: () => import('./cookbook/view.js').then((m) => m.renderCookbook) },
   { route: 'notes', load: () => import('./notes/view.js').then((m) => m.renderNotes) },
-  { route: 'planner', load: () => import('./planner/view.js').then((m) => m.renderPlanner) },
 ];
