@@ -7,7 +7,7 @@ interface LandingHandlers {
 
 const FEATURES: { icon: IconName; title: string; desc: string }[] = [
   { icon: 'activity', title: 'Transactions', desc: 'Record income and expenses, search and filter them, and export to CSV.' },
-  { icon: 'budget', title: 'Budgets', desc: 'Split income into groups and set a monthly limit for each category.' },
+  { icon: 'budget', title: 'Budgets', desc: 'Plan each pay period with its income and bills, cap each category, and track it.' },
   { icon: 'bills', title: 'Bills and shopping', desc: 'See what is due, and record the expense in one tap when you pay.' },
   { icon: 'debts', title: 'Debt payoff', desc: 'Snowball and avalanche plans with time and total interest to be debt-free.' },
   { icon: 'savings', title: 'Savings goals', desc: 'Add to your goals and work out what to set aside each month.' },

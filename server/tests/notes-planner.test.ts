@@ -137,32 +137,31 @@ describe('notes', () => {
   });
 });
 
-describe('budget planner', () => {
-  it('plans next month unless another is asked for', async () => {
-    const res = await request(app).get('/api/planner').set(auth()).set('X-Client-Date', '2026-12-13');
+describe('planning on the budget page', () => {
+  it('plans the period holding the day asked for, for this account only', async () => {
+    const res = await request(app).get('/api/planner').query({ date: '2027-01-20' }).set(auth()).set('X-Client-Date', '2026-12-13');
     expect(res.status).toBe(200);
-    expect(res.body.totals).toEqual({ income: 0, bills: 0, spending: 0, left: 0 });
-    expect(res.body.month).toMatch(/^\d{4}-\d{2}$/);
+    expect(res.body).toMatchObject({ month: '2027-01', slot: 1, items: [], lines: [] });
+    expect(res.body.periods).toMatchObject([{ start: '2027-01-01', end: '2027-01-31', income: 0, bills: 0, everyday: 0, left: 0 }]);
     for (const [sql, params] of calls()) {
       expect(sql).toMatch(/user_id = \$1|FROM users WHERE id = \$1/);
       expect((params as unknown[])[0]).toBe(7);
     }
   });
 
-  it('checks a line before saving it', async () => {
-    const post = (body: object) => request(app).post('/api/planner/items').set(auth()).send(body);
-    expect((await post({ month: '2027-13', kind: 'expense', name: 'x', amount: 1 })).status).toBe(400);
-    expect((await post({ month: '2027-01', kind: 'expense', amount: 1 })).status).toBe(400);
-    expect((await post({ month: '2027-01', kind: 'expense', name: 'x', amount: 0 })).status).toBe(400);
-    expect((await post({ month: '2027-01', kind: 'gift', name: 'x', amount: 1 })).status).toBe(400);
-    expect(query).not.toHaveBeenCalled();
+  it('falls back to today for a date it cannot read', async () => {
+    const res = await request(app).get('/api/planner').query({ date: 'soon' }).set(auth()).set('X-Client-Date', '2026-12-13');
+    expect(res.body.month).toBe('2026-12');
   });
 
-  it('refuses another account’s category', async () => {
-    const res = await request(app).post('/api/planner/items').set(auth())
-      .send({ month: '2027-01', kind: 'expense', category_id: 99, amount: 100 });
-    expect(res.status).toBe(400);
-    expect(calls().some(([sql]) => sql.includes('INSERT INTO plan_items'))).toBe(false);
+  it('checks expected income before saving it', async () => {
+    const post = (body: object) => request(app).post('/api/planner/items').set(auth()).send(body);
+    expect((await post({ month: '2027-13', name: 'x', amount: 1 })).status).toBe(400);
+    expect((await post({ month: '2027-01', amount: 1 })).status).toBe(400);
+    expect((await post({ month: '2027-01', name: 'x', amount: 0 })).status).toBe(400);
+    expect((await post({ month: '2027-01', name: 'x', amount: 1, pay_slot: 9 })).status).toBe(400);
+    expect((await request(app).post('/api/planner/fill').set(auth()).send({ date: 'soon' })).status).toBe(400);
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('leaves a bill out of one month and puts it back', async () => {

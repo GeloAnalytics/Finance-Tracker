@@ -419,7 +419,7 @@ async function notesAndPlanner() {
   await other.call('delete', `/notes/${note.id}/attachments/${added.body.id}`, undefined, 404);
   assert.equal((await upload(other.headers, note.id, file)).status, 404);
 
-  // ── Planner ──────────────────────────────────────────────────────
+  // ── Budget planning ──────────────────────────────────────────────
   const cats = await call('get', '/categories');
   const named = name => cats.find(c => c.name === name).id;
   const utilities = named('Utilities');
@@ -427,76 +427,66 @@ async function notesAndPlanner() {
   const thisMonth = today.slice(0, 7);
   const monthAfter = (month, by) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1 + by, 1)).toISOString().slice(0, 7);
   const next = monthAfter(thisMonth, 1);
+  const planned = (who = call) => who('get', `/planner?date=${next}-15`);
+  const figures = p => [p.income, p.bills, p.everyday, p.left];
 
   await call('post', '/transactions', { type: 'income', amount: 30000, category_id: salary, date: today }, 201);
   await call('post', '/transactions', { type: 'expense', amount: 1200, category_id: named('Dining Out'), date: today }, 201);
+  await call('post', '/transactions', { type: 'expense', amount: 150, category_id: utilities, date: today }, 201);
   const bill = await call('post', '/bills', {
     item_type: 'bill', name: 'Power', amount: 2000, due_date: `${thisMonth}-28`, category_id: utilities, repeat_monthly: true,
   }, 201);
   await call('post', '/debts', { name: 'Card', total_amount: 5000, current_balance: 5000, minimum_payment: 500, due_date: 10 }, 201);
 
-  let plan = await call('get', '/planner');
-  assert.equal(plan.month, next, 'the coming month is planned by default');
-  assert.deepEqual(plan.lines.map(l => [l.name, l.date, l.upcoming]), [
-    ['Card', `${next}-10`, false], ['Power', `${next}-28`, true],
-  ]);
-  assert.deepEqual(plan.totals, { income: 0, bills: 2500, spending: 0, left: -2500 });
-  assert.equal(plan.actual, null);
+  let plan = await planned();
+  assert.equal(plan.lines.find(l => l.name === 'Card').category_id, named('Debt Payment'), 'its limit covers the debt');
+  assert.equal(plan.month, next);
+  assert.deepEqual(plan.lines.map(l => [l.name, l.date]), [['Card', `${next}-10`], ['Power', `${next}-28`]]);
+  assert.equal(plan.periods[0].estimated, 30000, 'the last salary is expected again');
+  assert.deepEqual(figures(plan.periods[0]), [30000, 2500, 0, 27500]);
 
   await call('put', '/planner/excluded', { month: next, source: 'bill', ref_id: bill.id, excluded: true });
   await call('put', '/planner/excluded', { month: next, source: 'bill', ref_id: bill.id, excluded: true });
-  assert.equal((await call('get', `/planner?month=${next}`)).totals.bills, 500);
+  assert.equal((await planned()).periods[0].bills, 500);
   await call('post', `/bills/${bill.id}/pay-or-buy`, { create_transaction: true, date: today });
-  plan = await call('get', `/planner?month=${next}`);
-  const power = plan.lines.find(l => l.name === 'Power');
-  assert.deepEqual([power.excluded, power.upcoming], [true, false], 'it stays left out once paid and repeated');
+  const power = (await planned()).lines.find(l => l.name === 'Power');
+  assert.equal(power.excluded, true, 'it stays left out once paid and repeated');
   await call('put', '/planner/excluded', { month: next, source: 'bill', ref_id: power.ref_id, excluded: false });
 
-  const filled = await call('post', '/planner/fill', { month: next });
-  assert.ok(filled.added >= 2, JSON.stringify(filled));
-  assert.deepEqual(await call('post', '/planner/fill', { month: next }), { added: 0 });
-  plan = await call('get', `/planner?month=${next}`);
-  assert.equal(plan.totals.income, 30000);
-  assert.equal(plan.totals.spending, 1200, 'the bill just paid is not counted as usual spending');
-
-  const extra = await call('post', '/planner/items', { month: next, kind: 'expense', category_id: utilities, amount: 800.5 }, 201);
-  assert.equal(extra.amount, 800.5);
-  await call('put', `/planner/items/${extra.id}`, { amount: 900, name: 'Water on top' });
-  await call('put', `/planner/items/99999999`, { amount: 900 }, 404);
-  assert.deepEqual(await call('post', '/planner/copy', { month: monthAfter(next, 1) }), { added: 3 });
-  assert.equal((await call('get', `/planner?month=${monthAfter(next, 1)}`)).previous_items, 3);
-
-  // Limits from the plan include the bills of the same category, and can be saved twice.
-  assert.equal((await call('post', '/planner/limits', { month: next })).categories, 2);
-  await call('post', '/planner/limits', { month: next });
+  // Limits from the usual spending include the bill of the same category.
+  assert.deepEqual(await call('post', '/planner/fill', { date: `${next}-15` }), { added: 2 });
+  assert.deepEqual(await call('post', '/planner/fill', { date: `${next}-15` }), { added: 0 });
   const limits = (await call('get', `/budgets?date=${next}-15`)).data;
-  assert.equal(limits.find(b => b.category_id === utilities).amount, 2900);
-  assert.equal(limits.filter(b => b.category_id === utilities).length, 1);
+  assert.equal(limits.find(b => b.category_id === utilities).amount, 2150, 'the bill just paid is not counted twice');
+  assert.deepEqual(figures((await planned()).periods[0]), [30000, 2500, 1350, 26150]);
+
+  const extra = await call('post', '/planner/items', { month: next, name: 'Freelance', amount: 800.5 }, 201);
+  assert.equal(extra.amount, 800.5);
+  assert.equal((await planned()).periods[0].income, 30800.5);
+  const typed = await call('post', '/planner/items', { month: next, name: 'Salary', amount: 31000 }, 201);
+  await call('put', `/planner/items/${typed.id}`, { amount: 32000 });
+  await call('put', '/planner/items/99999999', { amount: 900 }, 404);
+  assert.equal((await planned()).periods[0].income, 32800.5);
 
   // With paydays the month follows the pay periods.
   await call('put', '/account/paydays', { days: [15, 30] });
-  plan = await call('get', `/planner?month=${next}`);
-  assert.equal(plan.periods.length, 2);
-  assert.equal(plan.totals.spending, 2100);
-  await call('post', '/planner/limits', { month: monthAfter(next, 1) });
+  plan = await planned();
+  assert.deepEqual([plan.month, plan.slot, plan.periods.length], [next, 2, 2]);
+  assert.equal(plan.periods.reduce((total, p) => total + p.bills, 0), 2500);
+  assert.ok((await call('post', '/planner/fill', { date: `${next}-15` })).added >= 1);
+  assert.ok((await planned()).periods[1].everyday > 0);
   await call('put', '/account/paydays', { days: [] });
 
-  assert.equal((await other.call('get', `/planner?month=${next}`)).items.length, 0);
+  assert.equal((await planned(other.call)).items.length, 0);
   await other.call('put', `/planner/items/${extra.id}`, { amount: 1 }, 404);
   await other.call('delete', `/planner/items/${extra.id}`, undefined, 404);
-  await other.call('post', '/planner/items', { month: next, kind: 'expense', category_id: utilities, amount: 1 }, 400);
-
-  // A deleted category hands its plan lines on.
-  await call('delete', `/categories/${utilities}?move_to=${named('Groceries')}`);
-  plan = await call('get', `/planner?month=${next}`);
-  assert.equal(plan.items.find(i => i.id === extra.id).category_id, named('Groceries'));
-  await call('delete', `/planner/items/${extra.id}`);
 
   const exported = await call('get', '/account/export');
   assert.equal(exported.notes.length, 2);
   assert.equal(exported.note_attachments.length, 1);
   assert.equal(exported.note_attachments[0].data, undefined);
-  assert.ok(exported.plan_items.length >= 5);
+  assert.equal(exported.plan_items.length, 2);
+  await call('delete', `/planner/items/${extra.id}`);
 
   await call('delete', `/notes/${note.id}/attachments/${added.body.id}`);
   assert.equal((await upload(headers, note.id, file, 'again.bin')).status, 201);
