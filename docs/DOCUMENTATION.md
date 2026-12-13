@@ -24,7 +24,7 @@ Setup, deployment and APK instructions are in the [README](../README.md).
 | DB access | `pg`, raw parameterized SQL (no ORM) |
 | Validation | Zod 4 |
 | Auth | `jsonwebtoken` + `bcryptjs` |
-| AI | `@google/genai` (default model `gemini-3.6-flash`) |
+| AI | `@google/genai` (default model `gemini-3.5-flash-lite`, falling back to `gemini-3.6-flash`) |
 | Database | PostgreSQL |
 | Migrations | `node-pg-migrate` |
 | Testing | Vitest, Supertest, a PostgreSQL smoke test |

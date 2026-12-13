@@ -2,7 +2,38 @@ import pool from '../db/connection';
 import { GoogleGenAI } from '@google/genai';
 import { getToday, monthYearOf } from '../utils/dates';
 
-const DEFAULT_MODEL = 'gemini-3.6-flash';
+// Tried in this order. The lighter model goes first as it is less likely to be overloaded.
+const DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash'];
+// Two attempts have to finish inside the 30 s limit set for the function in vercel.json.
+const MODEL_TIMEOUT_MS = 12_000;
+const FAILED_REPLY = 'I encountered an error while trying to generate a response. Please try again later.';
+
+/** GEMINI_MODEL, when set, is tried first and a default stays behind it as the backup. */
+function modelsToTry(): string[] {
+  const preferred = process.env.GEMINI_MODEL;
+  const models = preferred ? [preferred, ...DEFAULT_MODELS] : DEFAULT_MODELS;
+  return [...new Set(models)].slice(0, 2);
+}
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
+): Promise<string | null> {
+  for (const model of modelsToTry()) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents,
+        config: { abortSignal: AbortSignal.timeout(MODEL_TIMEOUT_MS) },
+      });
+      if (response.text) return response.text;
+      console.error(`Error calling Gemini API (${model}): empty response`);
+    } catch (error: any) {
+      console.error(`Error calling Gemini API (${model}):`, error);
+    }
+  }
+  return null;
+}
 
 export async function getFinancialContext(userId: number, today: string): Promise<string> {
   const [finances, debts, savings, budget] = await Promise.all([
@@ -93,16 +124,10 @@ When answering the user's question, reference their actual data if it's relevant
     // Add current user message
     contents.push({ role: 'user', parts: [{ text: userMessage }] });
 
-    const modelName = process.env.GEMINI_MODEL || DEFAULT_MODEL;
-    const response = await ai.models.generateContent({
-      model: modelName,
-      contents,
-    });
-
-    return response.text || "I'm sorry, I couldn't generate a response at this time.";
+    return (await generateWithFallback(ai, contents)) ?? FAILED_REPLY;
   } catch (error: any) {
     console.error('Error calling Gemini API:', error);
-    return `I encountered an error while trying to generate a response. Please try again later.`;
+    return FAILED_REPLY;
   }
 }
 
