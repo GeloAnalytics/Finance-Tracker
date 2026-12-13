@@ -66,7 +66,7 @@ export async function getBills(req: Request, res: Response) {
 export async function createBill(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
-    const { item_type, name, amount, due_date, category_id, notes, repeat_monthly } = req.body;
+    const { item_type, name, amount, due_date, category_id, notes, repeat_monthly, repeat_left } = req.body;
 
     if (!item_type || (item_type !== 'bill' && item_type !== 'to_buy')) {
       return res.status(400).json({ error: "Item type must be either 'bill' or 'to_buy'" });
@@ -84,9 +84,10 @@ export async function createBill(req: Request, res: Response) {
     }
 
     const result = await pool.query(
-      `INSERT INTO bills_and_items (user_id, item_type, name, amount, due_date, category_id, notes, repeat_monthly)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-      [userId, item_type, name.trim(), numericAmount, due_date || null, category_id || null, notes || null, !!repeat_monthly]
+      `INSERT INTO bills_and_items (user_id, item_type, name, amount, due_date, category_id, notes, repeat_monthly, repeat_left)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [userId, item_type, name.trim(), numericAmount, due_date || null, category_id || null, notes || null,
+        !!repeat_monthly, repeat_monthly ? repeat_left ?? null : null]
     );
 
     const full = await pool.query(
@@ -132,7 +133,7 @@ export async function updateBill(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
     const { id } = req.params;
-    const { item_type, name, amount, due_date, category_id, status, notes, remove_payment, repeat_monthly } = req.body;
+    const { item_type, name, amount, due_date, category_id, status, notes, remove_payment, repeat_monthly, repeat_left } = req.body;
 
     // Dynamic SET clause so partial updates work and nullable fields (due_date, notes) can be cleared
     const setClauses: string[] = ['updated_at = NOW()'];
@@ -150,6 +151,9 @@ export async function updateBill(req: Request, res: Response) {
       params.push(due_date ?? null);
     }
     if (repeat_monthly !== undefined) { setClauses.push(`repeat_monthly = $${idx++}`); params.push(repeat_monthly); }
+    // An item that no longer repeats has nothing left to count.
+    if (repeat_monthly === false) setClauses.push('repeat_left = NULL');
+    else if (repeat_left !== undefined) { setClauses.push(`repeat_left = $${idx++}`); params.push(repeat_left); }
     if (category_id !== undefined) { setClauses.push(`category_id = $${idx++}`); params.push(category_id ?? null); }
     if (status !== undefined) { setClauses.push(`status = $${idx++}`); params.push(status); }
     if (status === 'pending') setClauses.push('paid_transaction_id = NULL');
@@ -255,13 +259,14 @@ export async function payOrBuyItem(req: Request, res: Response) {
     }
     const paidOn = date || getToday(req);
 
-    if (item.repeat_monthly && !item.next_bill_id) {
+    if (item.repeat_monthly && !item.next_bill_id && item.repeat_left !== 1) {
       const due = item.due_date || paidOn;
       const day = item.repeat_day || Number(due.slice(8, 10));
       const next = await client.query(
-        `INSERT INTO bills_and_items (user_id, item_type, name, amount, due_date, category_id, notes, repeat_monthly, repeat_day)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE, $8) RETURNING id`,
-        [userId, item.item_type, item.name, planned, nextMonthlyDate(due, day), item.category_id, item.notes, day]
+        `INSERT INTO bills_and_items (user_id, item_type, name, amount, due_date, category_id, notes, repeat_monthly, repeat_day, repeat_left)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE, $8, $9) RETURNING id`,
+        [userId, item.item_type, item.name, planned, nextMonthlyDate(due, day), item.category_id, item.notes, day,
+          item.repeat_left ? item.repeat_left - 1 : null]
       );
       await client.query('UPDATE bills_and_items SET next_bill_id = $1 WHERE id = $2', [next.rows[0].id, item.id]);
     }

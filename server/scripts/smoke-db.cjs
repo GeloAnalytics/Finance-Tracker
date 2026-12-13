@@ -459,6 +459,19 @@ async function moneyPlanning() {
   list = await bills();
   assert.deepEqual(list.map(b => [b.id, b.status]), [[power.id, 'pending']], 'deleting the payment does too');
 
+  // ── Monthly items that end ───────────────────────────────────────
+  const plan = await call('post', '/bills',
+    { item_type: 'bill', name: 'Plan', amount: 500, due_date: '2027-01-10', repeat_monthly: true, repeat_left: 2 }, 201);
+  const pendingPlan = async () => (await call('get', '/bills')).data.filter(b => b.name === 'Plan' && b.status === 'pending');
+  await call('post', `/bills/${plan.id}/pay-or-buy`, {});
+  const [last] = await pendingPlan();
+  assert.deepEqual([last.repeat_left, last.due_date], [1, '2027-02-10']);
+  await call('post', `/bills/${last.id}/pay-or-buy`, {});
+  assert.deepEqual(await pendingPlan(), [], 'nothing follows the last payment');
+  const ended = await call('put', `/bills/${plan.id}`, { repeat_monthly: false });
+  assert.equal(ended.repeat_left, null);
+  await call('post', '/bills', { item_type: 'bill', name: 'Bad', amount: 1, repeat_monthly: true, repeat_left: 0 }, 400);
+
   // ── Savings withdrawals ──────────────────────────────────────────
   const goal = await call('post', '/savings', { name: 'Trip', target_amount: 5000 }, 201);
   const start = await summary();

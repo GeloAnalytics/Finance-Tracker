@@ -109,6 +109,18 @@ describe('demo money planning', () => {
     expect(await copies()).toMatchObject([{ id: bill.id }]);
   });
 
+  it('stops a bill after its last payment', async () => {
+    const bill = await mockApi.createBill({
+      item_type: 'bill', name: 'Phone plan', amount: 500, due_date: todayString(), repeat_monthly: true, repeat_left: 2,
+    });
+    const pending = () => mockApi.getBills().then((r) => r.data.filter((b) => b.name === 'Phone plan' && b.status === 'pending'));
+    await mockApi.payOrBuyItem(bill.id);
+    const [last] = await pending();
+    expect(last.repeat_left).toBe(1);
+    await mockApi.payOrBuyItem(last.id);
+    expect(await pending()).toEqual([]);
+  });
+
   it('brings money back out of a savings goal', async () => {
     const goal = (await mockApi.getSavings()).data![0];
     const before = await balance();

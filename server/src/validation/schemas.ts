@@ -147,6 +147,7 @@ export const createBillSchema = z.object({
   category_id: z.coerce.number().int().positive().nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
   repeat_monthly: z.boolean().optional(),
+  repeat_left: z.number().int().min(1).max(600).nullable().optional(),
 });
 
 export const updateBillSchema = z.object({
@@ -160,6 +161,7 @@ export const updateBillSchema = z.object({
   // With status 'pending': also delete the expense recorded when it was paid.
   remove_payment: z.boolean().optional(),
   repeat_monthly: z.boolean().optional(),
+  repeat_left: z.number().int().min(1).max(600).nullable().optional(),
 });
 
 export const payBillSchema = z.object({

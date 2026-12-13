@@ -177,6 +177,8 @@ export interface BillItem {
   /** The expense recorded when this item was paid, if any. */
   paid_transaction_id?: number | null;
   repeat_monthly?: boolean;
+  /** Payments still to make, this one included; null has no end. */
+  repeat_left?: number | null;
   repeat_day?: number | null;
   next_bill_id?: number | null;
   created_at: string;
@@ -196,6 +198,7 @@ export interface CreateBillDTO {
   category_id?: number | null;
   notes?: string | null;
   repeat_monthly?: boolean;
+  repeat_left?: number | null;
 }
 
 export type UpdateBillDTO = Partial<CreateBillDTO> & {
