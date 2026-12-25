@@ -8,7 +8,11 @@ import { icon } from '../icons.js';
 import { categoryShortcut, openCategoryManager, wireCategoryShortcut } from '../utils/category-manager.js';
 import { fillWalletSelect, walletField, walletValue } from '../utils/wallet-select.js';
 import { entryAmount, entryCategory } from '../utils/entry.js';
+import { peso } from '../utils/format.js';
 import type { Transaction, Category, EntryType } from '../types.js';
+import type { Loan } from '../modules/lending/types.js';
+
+const ENTRY_TYPES: EntryType[] = ['income', 'expense', 'borrowed', 'lent', 'repaid'];
 
 export const renderTransactions = async () => {
   const container = document.getElementById('page-container');
@@ -35,6 +39,8 @@ export const renderTransactions = async () => {
           <option value="income">Income</option>
           <option value="expense">Expense</option>
           <option value="borrowed">Borrowed</option>
+          <option value="lent">Lent</option>
+          <option value="repaid">Paid back to you</option>
         </select>
         <select class="form-select" id="tx-filter-category" aria-label="Category">
           <option value="">All categories</option>
@@ -80,7 +86,9 @@ export const renderTransactions = async () => {
               <select class="form-select" id="tx-type" required>
                 <option value="expense">Expense</option>
                 <option value="income">Income</option>
-                <option value="borrowed">Borrowed money</option>
+                <option value="borrowed">Borrowed money (I owe it)</option>
+                <option value="lent">Money lent (they owe me)</option>
+                <option value="repaid">Paid back to me</option>
               </select>
             </div>
             <div class="form-group">
@@ -92,7 +100,15 @@ export const renderTransactions = async () => {
             <label class="form-label" for="tx-owed">Where is this debt listed?</label>
             <select class="form-select" id="tx-owed"></select>
           </div>
-          <span class="form-hint hidden" id="tx-borrowed-hint"></span>
+          <div class="form-group hidden" id="tx-loan-group">
+            <label class="form-label" for="tx-loan" id="tx-loan-label">Who did you lend it to?</label>
+            <select class="form-select" id="tx-loan"></select>
+          </div>
+          <div class="form-group hidden" id="tx-loan-name-group">
+            <label class="form-label" for="tx-loan-name">Their name</label>
+            <input type="text" class="form-input" id="tx-loan-name" maxlength="100" placeholder="e.g. Ana">
+          </div>
+          <span class="form-hint hidden" id="tx-type-hint"></span>
           <div class="form-group hidden" id="tx-pays-group">
             <label class="form-label" for="tx-pays">This pays for (optional)</label>
             <select class="form-select" id="tx-pays"></select>
@@ -124,6 +140,8 @@ export const renderTransactions = async () => {
   let categoriesCache: Category[] = [];
   let currentTransactions: Transaction[] = [];
   let editingTxId: number | null = null;
+  /** The entry being edited was already money lent or paid back. */
+  let editingLending = false;
   const limit = 20;
   let offset = 0;
   let totalCount = 0;
@@ -236,6 +254,7 @@ export const renderTransactions = async () => {
             : tx?.debt_id ? (tx.type === 'borrowed' ? ' The amount will be taken off the debt.' : ' The amount will be added back to the debt.')
             : tx?.savings_goal_id ? (tx.type === 'expense' ? ' The amount will be taken out of the savings goal.' : ' The amount will be put back into the savings goal.')
             : tx?.reserve_id ? ' The amount will be set aside again.'
+            : tx?.loan_id ? (tx.type === 'lent' ? ' It will no longer be owed to you.' : ' It will be owed to you again.')
             : '';
           if (id && confirm(`Delete this transaction?${effect}`)) {
             try {
@@ -357,21 +376,67 @@ export const renderTransactions = async () => {
     owedSelect.value = chosen;
   };
 
+  // Whose loan money lent or paid back belongs to.
+  const loanSelect = document.getElementById('tx-loan') as HTMLSelectElement;
+  const loanName = document.getElementById('tx-loan-name') as HTMLInputElement;
+  let loans: Loan[] = [];
+  let loansLoaded = false;
+  const lendingType = () => typeSelect?.value === 'lent' || typeSelect?.value === 'repaid';
+
+  const showLoanName = () => {
+    const needed = typeSelect?.value === 'lent' && loanSelect.value === 'new' && !loanSelect.disabled;
+    document.getElementById('tx-loan-name-group')!.classList.toggle('hidden', !needed);
+    loanName.required = needed;
+  };
+  const fillLoans = () => {
+    const chosen = loanSelect.value;
+    const lent = typeSelect?.value === 'lent';
+    const offered = loans.filter((l) => (lent ? !l.forgiven : l.owed > 0));
+    loanSelect.innerHTML = `<option value="">${lent || offered.length || !loansLoaded ? 'Choose one' : 'Nobody owes you anything yet'}</option>
+      ${offered.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}${l.owed > 0 ? ` (owes ${peso(l.owed)})` : ''}</option>`).join('')}
+      ${lent ? '<option value="new">Someone new</option>' : ''}`;
+    if ([...loanSelect.options].some((o) => o.value === chosen)) loanSelect.value = chosen;
+    else if (lent && loansLoaded && !offered.length) loanSelect.value = 'new';
+    showLoanName();
+  };
+  const loadLoans = async () => {
+    try {
+      loans = (await api.getLoans()).data;
+      loansLoaded = true;
+      fillLoans();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+  loanSelect.addEventListener('change', showLoanName);
+
   /** Shows the fields that the chosen type uses. */
   const showTypeFields = (linked = false) => {
     const borrowed = typeSelect?.value === 'borrowed';
+    const lending = lendingType();
+    const lent = typeSelect?.value === 'lent';
     const editing = editingTxId !== null;
-    document.getElementById('tx-category-group')!.classList.toggle('hidden', borrowed);
+    document.getElementById('tx-category-group')!.classList.toggle('hidden', borrowed || lending);
     // A required field that is hidden would block saving.
-    setCategoryNeeded(!borrowed && !linked);
+    setCategoryNeeded(!borrowed && !lending && !linked);
     document.getElementById('tx-owed-group')!.classList.toggle('hidden', !borrowed || editing);
     owedSelect.required = borrowed && !editing;
-    const hint = document.getElementById('tx-borrowed-hint')!;
-    hint.classList.toggle('hidden', !borrowed);
-    hint.textContent = `Added to your balance, not counted as income.${
+    // An entry whose person was removed from the list can stay without one.
+    const orphan = editing && editingLending && !linked;
+    document.getElementById('tx-loan-group')!.classList.toggle('hidden', !lending || linked);
+    document.getElementById('tx-loan-label')!.textContent = lent ? 'Who did you lend it to?' : 'Who paid you back?';
+    loanSelect.disabled = !lending || linked;
+    loanSelect.required = lending && !linked && !orphan;
+    fillLoans();
+    const hint = document.getElementById('tx-type-hint')!;
+    hint.classList.toggle('hidden', !borrowed && !lending);
+    hint.textContent = lending
+      ? lent ? 'Taken out of your balance, not counted as spending.' : 'Added to your balance, not counted as income.'
+      : `Added to your balance, not counted as income.${
       editing && !linked ? ' If you still owe it, list it in Debts or Bills too.' : ''}`;
     (document.getElementById('tx-description') as HTMLInputElement).placeholder =
-      borrowed ? 'e.g. GLoan, loan from a friend' : 'e.g. Monthly salary, groceries';
+      borrowed ? 'e.g. GLoan, loan from a friend' : lending ? 'Optional, e.g. for a hospital bill' : 'e.g. Monthly salary, groceries';
+    (document.getElementById('tx-description') as HTMLInputElement).required = !lending;
   };
 
   /** A payment can be left without a category; the thing it pays supplies one. */
@@ -455,6 +520,7 @@ export const renderTransactions = async () => {
 
   const openModal = (tx?: Transaction) => {
     editingTxId = tx?.id ?? null;
+    editingLending = tx?.type === 'lent' || tx?.type === 'repaid';
     if (modal) modal.classList.remove('hidden');
 
     if (modalTitle) modalTitle.textContent = tx ? 'Edit transaction' : 'New transaction';
@@ -466,7 +532,7 @@ export const renderTransactions = async () => {
     const descInput = document.getElementById('tx-description') as HTMLInputElement;
 
     const linkedTo = !tx ? '' : tx.from_bill ? 'a bill' : tx.debt_id ? 'a debt'
-      : tx.savings_goal_id ? 'a savings goal' : tx.reserve_id ? 'set-aside money' : '';
+      : tx.savings_goal_id ? 'a savings goal' : tx.reserve_id ? 'set-aside money' : tx.loan_id ? 'money you lent' : '';
     // Switching a payment between income and expense would cut it loose.
     typeInput.disabled = !!linkedTo;
     linkedHint.textContent = linkedTo ? `Linked to ${linkedTo}. Changing the amount updates it too.` : '';
@@ -478,6 +544,8 @@ export const renderTransactions = async () => {
     owedSelect.value = '';
     fillOwed([]);
     if (!tx) void loadPayables();
+    loanSelect.value = '';
+    void loadLoans();
 
     if (tx) {
       typeInput.value = tx.type;
@@ -525,12 +593,13 @@ export const renderTransactions = async () => {
     const catVal = (document.getElementById('tx-category') as HTMLSelectElement).value;
     const descVal = (document.getElementById('tx-description') as HTMLInputElement).value.trim();
 
-    if (typeRaw !== 'income' && typeRaw !== 'expense' && typeRaw !== 'borrowed') { showToast('Invalid transaction type', 'error'); return; }
+    if (!ENTRY_TYPES.includes(typeRaw as EntryType)) { showToast('Invalid transaction type', 'error'); return; }
     if (isNaN(amountVal) || amountVal <= 0) { showToast('Amount must be greater than ₱0', 'error'); return; }
     const paying = editingTxId === null && typeRaw === 'expense' ? paysSelect.value : '';
     const required = (document.getElementById('tx-category') as HTMLSelectElement).required;
     if (!catVal && required) { showToast('Please select a category', 'error'); return; }
-    if (!descVal) { showToast('Please enter a description', 'error'); return; }
+    const lending = lendingType();
+    if (!descVal && !lending) { showToast('Please enter a description', 'error'); return; }
     if (!dateVal) { showToast('Please select a date', 'error'); return; }
 
     const submitBtn = document.getElementById('btn-save-tx') as HTMLButtonElement;
@@ -545,8 +614,11 @@ export const renderTransactions = async () => {
         date: dateVal,
         amount: amountVal,
         category_id: categoryId ?? null,
-        description: descVal,
+        // Left out when empty: the server words it, or keeps what was there.
+        description: descVal || undefined,
         wallet_id: wallet,
+        ...(!lending || loanSelect.disabled || !loanSelect.value ? {}
+          : loanSelect.value === 'new' ? { new_loan: { name: loanName.value.trim() } } : { loan_id: Number(loanSelect.value) }),
       };
       const details = { date: dateVal, wallet_id: wallet, category_id: categoryId, description: descVal };
       const [kind, targetId] = paying.split(':');
@@ -574,7 +646,8 @@ export const renderTransactions = async () => {
           ...(owed === 'new' ? { new_debt: true } : Number(owed) ? { debt_id: Number(owed) } : {}),
         });
         showToast(owed === 'new' ? 'Added, and listed in Debts. Set its interest and payments there.'
-          : Number(owed) ? 'Added, and the debt is raised' : 'Transaction added successfully!', 'success');
+          : Number(owed) ? 'Added, and the debt is raised'
+          : typeRaw === 'lent' ? 'Added. See who owes you on the Debts page.' : 'Transaction added successfully!', 'success');
       }
       closeModal();
       loadTransactions();

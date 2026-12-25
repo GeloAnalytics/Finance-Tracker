@@ -14,7 +14,7 @@ export interface OutlookInput {
   balance: number;
   setAside: number;
   /** Recorded entries dated after today; earlier ones are ignored. */
-  entries: { date: string; type: 'income' | 'expense' | 'borrowed'; amount: number; budget_group: string | null }[];
+  entries: { date: string; type: 'income' | 'expense' | 'borrowed' | 'lent' | 'repaid'; amount: number; budget_group: string | null }[];
   /** The plan with today's period on show, and the one with the next period. */
   now: Plan;
   next: Plan;
@@ -60,7 +60,8 @@ export interface Outlook {
 }
 
 const round = (value: number) => Math.round(value * 100) / 100;
-const change = (e: OutlookInput['entries'][number]) => (e.type === 'expense' ? -e.amount : e.amount);
+const goesOut = (e: OutlookInput['entries'][number]) => e.type === 'expense' || e.type === 'lent';
+const change = (e: OutlookInput['entries'][number]) => (goesOut(e) ? -e.amount : e.amount);
 
 /** What is still unpaid of a line by the end of pay period `slot`. */
 function unpaidBy(plan: Plan, line: PlanLine, slot: number): number {
@@ -105,7 +106,7 @@ export function buildOutlook(input: OutlookInput): Outlook {
   const ahead = input.entries.filter((e) => e.date > today);
   const balanceToday = round(input.balance - ahead.reduce((sum, e) => sum + change(e), 0));
   const recorded = round(input.entries
-    .filter((e) => e.type === 'expense' && e.date >= input.next_payday && e.date <= nextPeriod.end)
+    .filter((e) => goesOut(e) && e.date >= input.next_payday && e.date <= nextPeriod.end)
     .reduce((sum, e) => sum + e.amount, 0));
   const pay = ahead.filter((e) => e.type === 'income' && e.budget_group !== 'savings')
     .sort((a, b) => a.date.localeCompare(b.date))[0];

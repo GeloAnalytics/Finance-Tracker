@@ -203,6 +203,55 @@ describe('demo money planning', () => {
     expect((await mockApi.copyBudgets(next)).copied).toBe(0);
   });
 
+  it('takes money lent out of the balance until it is paid back, never as spending or income', async () => {
+    const before = await mockApi.getDashboard();
+    const loan = async (id: number) => (await mockApi.getLoans()).data.find((l) => l.id === id);
+    const entry = await mockApi.createTransaction(
+      { type: 'lent', amount: 1000, category_id: 1, new_loan: { name: 'Ben', due_date: '2020-01-05' } });
+    const id = entry.loan_id!;
+    expect(entry).toMatchObject({ category_id: null, description: 'Lent to Ben' });
+    const lent = await mockApi.getDashboard();
+    expect(lent).toMatchObject({ total_balance: before.total_balance - 1000, monthly_lent: 1000,
+      monthly_income: before.monthly_income, monthly_expenses: before.monthly_expenses });
+    expect(lent.owed_to_you.total).toBe(before.owed_to_you.total + 1000);
+    expect(lent.owed_to_you.late).toEqual([{ name: 'Ben', amount: 1000, due_date: '2020-01-05' }]);
+    expect((await mockApi.getWallets()).total).toBe(lent.total_balance);
+
+    const back = await mockApi.createTransaction({ type: 'repaid', amount: 400, category_id: null, loan_id: id });
+    expect(await loan(id)).toMatchObject({ lent: 1000, repaid: 400, owed: 600 });
+    expect((await mockApi.getDashboard()).monthly_income).toBe(before.monthly_income);
+    await expect(mockApi.createTransaction({ type: 'repaid', amount: 601, category_id: null, loan_id: id })).rejects.toThrow('only owes you ₱600.00');
+    await expect(mockApi.updateTransaction(back.id, { amount: 1001 })).rejects.toThrow('only owes you');
+    await mockApi.updateTransaction(back.id, { amount: 1000 });
+    expect((await loan(id))!.owed).toBe(0);
+
+    // The same person again, whatever the case; the old date no longer holds.
+    const again = await mockApi.createTransaction({ type: 'lent', amount: 200, category_id: null, new_loan: { name: 'BEN' } });
+    expect(again.loan_id).toBe(id);
+    expect(await loan(id)).toMatchObject({ name: 'Ben', owed: 200, due_date: null });
+    await mockApi.updateLoan(id, { forgiven: true });
+    expect((await loan(id))!.owed).toBe(0);
+    for (const t of [entry, back, again]) await mockApi.deleteTransaction(t.id);
+    expect(await loan(id), 'nothing was lent any more').toBeUndefined();
+    expect((await mockApi.getDashboard()).total_balance).toBe(before.total_balance);
+  });
+
+  it('turns an expense into money lent, and lists money lent before the records', async () => {
+    const before = await mockApi.getDashboard();
+    const spent = await mockApi.createTransaction({ type: 'expense', amount: 300, category_id: 1, description: 'For Cara' });
+    await expect(mockApi.updateTransaction(spent.id, { type: 'lent' })).rejects.toThrow('Say who you lent it to');
+    const lent = await mockApi.updateTransaction(spent.id, { type: 'lent', new_loan: { name: 'Cara' } });
+    expect(lent).toMatchObject({ type: 'lent', category_id: null, description: 'For Cara' });
+    const loan = await mockApi.addUntrackedLoan({ name: 'Cara', amount: 50 });
+    expect(loan).toMatchObject({ id: lent.loan_id, untracked: 50, owed: 350 });
+    const after = await mockApi.getDashboard();
+    expect(after.total_balance, 'money lent before the records was never in it').toBe(before.total_balance - 300);
+    expect(after.monthly_expenses).toBe(before.monthly_expenses);
+    await mockApi.deleteLoan(loan.id);
+    expect((await mockApi.getDashboard()).total_balance).toBe(after.total_balance);
+    await mockApi.deleteTransaction(spent.id);
+  });
+
   it('adds borrowed money to the balance and a debt, never to income', async () => {
     const before = await mockApi.getDashboard();
     const walletsBefore = await mockApi.getWallets();

@@ -6,19 +6,21 @@ import { periodAt, periodIndex, periodNumber, periodStart } from './budget-math'
 import { loadPlanInputs } from './plan-data';
 import { buildPlan } from './planner';
 import { buildOutlook } from './outlook';
+import { lendingSummary, loadLoans } from './lending';
 
 const CHART_COLORS = ['#7c5cfc','#34d399','#f59e0b','#ef4444','#3b82f6','#ec4899','#8b5cf6','#14b8a6','#f97316','#6366f1','#a855f7','#06b6d4'];
 
 // Money filed under a savings category is set aside, not spent; income filed
-// there is that money coming back out, not new income. Borrowed money is a kind
-// of its own: in the balance, but never income.
+// there is that money coming back out, not new income. Borrowed money, money lent
+// and money paid back are kinds of their own: in the balance, but never income or
+// spending.
 const KIND = `CASE WHEN c.budget_group = 'savings' THEN CASE WHEN t.type = 'expense' THEN 'saved' ELSE 'withdrawn' END ELSE t.type END`;
 const FROM_TRANSACTIONS = 'FROM transactions t LEFT JOIN categories c ON c.id = t.category_id';
 
-type Totals = { income: number; expense: number; saved: number; withdrawn: number; borrowed: number };
+type Totals = { income: number; expense: number; saved: number; withdrawn: number; borrowed: number; lent: number; repaid: number };
 
 function toTotals(rows: any[]): Totals {
-  const totals: Totals = { income: 0, expense: 0, saved: 0, withdrawn: 0, borrowed: 0 };
+  const totals: Totals = { income: 0, expense: 0, saved: 0, withdrawn: 0, borrowed: 0, lent: 0, repaid: 0 };
   rows.forEach((r: any) => { totals[r.kind as keyof Totals] = parseFloat(r.total); });
   return totals;
 }
@@ -34,7 +36,7 @@ export async function loadOverview(userId: number, today: string) {
 
   const [
     allTimeRows, periodRows, rollingIncome, trend, recent, debts, savingsTotal, pendingBills, pendingBillsTotal,
-    wallets, reserved, moneyRows, limits, unpaid, planInputs,
+    wallets, reserved, moneyRows, limits, unpaid, planInputs, loans,
   ] = await Promise.all([
     pool.query(`
       SELECT ${KIND} AS kind, COALESCE(SUM(t.amount), 0) AS total
@@ -116,6 +118,7 @@ export async function loadOverview(userId: number, today: string) {
       `SELECT TO_CHAR(due_date, 'YYYY-MM-DD') AS due_date FROM bills_and_items
         WHERE user_id = $1 AND status = 'pending' AND item_type = 'bill'`, [userId]),
     loadPlanInputs(userId, [today, nextPayday], today, schedule),
+    loadLoans(userId),
   ]);
 
   const allTime = toTotals(allTimeRows.rows);
@@ -128,7 +131,8 @@ export async function loadOverview(userId: number, today: string) {
     const total = parseFloat(r.total);
     if (r.kind === 'withdrawn') bucket.saved -= total;
     else if (r.kind === 'saved') bucket.saved += total;
-    else if (r.kind !== 'borrowed') bucket[r.kind === 'expense' ? 'expenses' : 'income'] += total;
+    else if (r.kind === 'expense') bucket.expenses += total;
+    else if (r.kind === 'income') bucket.income += total;
   });
 
   const owing = debts.rows
@@ -145,7 +149,8 @@ export async function loadOverview(userId: number, today: string) {
   const goalsTarget = parseFloat(savingsTotal.rows[0].target);
   const opening = Number(wallets.rows[0].total);
   const saved = allTime.saved - allTime.withdrawn;
-  const cash = opening + allTime.income + allTime.borrowed - allTime.expense;
+  const cash = opening + allTime.income + allTime.borrowed + allTime.repaid - allTime.expense - allTime.lent;
+  const owedToYou = lendingSummary(loans, today);
   const balance = cash - saved;
 
   const rows = moneyRows.rows.map((r: any) => ({ ...r, amount: Number(r.amount) }));
@@ -162,6 +167,7 @@ export async function loadOverview(userId: number, today: string) {
     // Goals may hold money from before tracking began; take the larger figure
     // so the same pesos are not counted twice.
     moneyKept: Math.max(cash, goalsSaved),
+    owedToUser: owedToYou.total,
   });
   const [now, next] = planInputs.map(buildPlan);
   const outlook = buildOutlook({
@@ -183,6 +189,9 @@ export async function loadOverview(userId: number, today: string) {
     total_saved: saved,
     monthly_income: thisPeriod.income,
     monthly_borrowed: thisPeriod.borrowed,
+    monthly_lent: thisPeriod.lent,
+    monthly_repaid: thisPeriod.repaid,
+    owed_to_you: owedToYou,
     budget_income: paydays.length ? thisPeriod.income : parseFloat(rollingIncome.rows[0].total),
     monthly_expenses: thisPeriod.expense,
     monthly_saved: thisPeriod.saved - thisPeriod.withdrawn,

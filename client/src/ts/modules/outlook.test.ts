@@ -126,6 +126,17 @@ describe('until the next payday', () => {
     expect(result.next).toEqual({ income: 12000, due: 0, recorded: 9000, left: 3000 });
   });
 
+  it('takes out money lent and puts back what was repaid, by the day it moved', () => {
+    const entry = (date: string, type: 'lent' | 'repaid', amount: number) => ({ date, type, amount, budget_group: null });
+    const result = outlook({}, { balance: 5000, entries: [
+      entry('2026-12-20', 'lent', 100), entry('2026-12-28', 'lent', 700), entry('2026-12-31', 'lent', 300), entry('2027-01-02', 'repaid', 200),
+    ] });
+    expect(result.balance_today).toBe(5800);
+    expect(result.left).toBe(5000 + 300 - 200 - 500);
+    expect(result.next.recorded).toBe(300);
+    expect(result.dated_ahead).toBeNull();
+  });
+
   it('has borrowed money to use, but not as the next pay', () => {
     const entries = [
       { date: '2026-12-20', type: 'borrowed' as const, amount: 2500, budget_group: null },

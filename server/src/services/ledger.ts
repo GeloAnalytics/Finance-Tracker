@@ -3,7 +3,7 @@
 import { PoolClient } from 'pg';
 
 export interface PaymentLink {
-  type: 'income' | 'expense' | 'borrowed';
+  type: 'income' | 'expense' | 'borrowed' | 'lent' | 'repaid';
   amount: number;
   debt_id?: number | null;
   savings_goal_id?: number | null;

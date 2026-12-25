@@ -14,6 +14,7 @@ import {
 import { findBestResponse } from './financial-literacy.js';
 import { moduleMockApi } from '../modules/registry-api.js';
 import { planInput, type PlannerDemo } from '../modules/planner/mock.js';
+import { lendingSummary, loanForEntry, tidyLoan } from '../modules/lending/mock.js';
 import { todayString, addDays } from '../utils/date.js';
 import { calculatePayoff } from '../utils/payoff.js';
 import { buildInsights } from '../utils/insights.js';
@@ -27,6 +28,7 @@ import type {
   Reserve,
   DashboardData,
   PaginatedTransactions,
+  EntryType,
   Transaction,
   CreateTransactionDTO,
   UpdateTransactionDTO,
@@ -76,6 +78,7 @@ function toTransaction(t: DemoTransaction): Transaction {
     debt_id: t.debt_id ?? null,
     savings_goal_id: t.savings_goal_id ?? null,
     reserve_id: t.reserve_id ?? null,
+    loan_id: t.loan_id ?? null,
     from_bill: !!billPaidBy(t.id),
     wallet_id: t.wallet_id ?? null,
     wallet_name: demoWallets().find((w) => w.id === t.wallet_id)?.name ?? null,
@@ -193,6 +196,7 @@ async function getDashboard(): Promise<DashboardData> {
   let totalIncome = 0, totalExpenses = 0, totalSaved = 0;
   const opening = openingTotal();
   let totalBorrowed = 0, monthlyBorrowed = 0;
+  let owedBack = 0, monthlyLent = 0, monthlyRepaid = 0;
   let monthlyIncome = 0, monthlyExpenses = 0, monthlySaved = 0, budgetIncome = 0;
   const trendMap: Record<string, { income: number; expenses: number; saved: number }> = {};
   const today = todayString(now);
@@ -205,6 +209,15 @@ async function getDashboard(): Promise<DashboardData> {
     if (t.type === 'borrowed') {
       totalBorrowed += t.amount;
       if (t.date >= period.start && t.date <= period.end) monthlyBorrowed += t.amount;
+      continue;
+    }
+    // Lent out or paid back: neither spending nor income.
+    if (t.type === 'lent' || t.type === 'repaid') {
+      owedBack += t.type === 'lent' ? t.amount : -t.amount;
+      if (t.date >= period.start && t.date <= period.end) {
+        if (t.type === 'lent') monthlyLent += t.amount;
+        else monthlyRepaid += t.amount;
+      }
       continue;
     }
     // Money filed under a savings category is set aside, not spent; income
@@ -252,7 +265,8 @@ async function getDashboard(): Promise<DashboardData> {
     .reduce((sum, d) => sum + (d.minimum_payment > 0
       ? Math.min(d.minimum_payment, d.current_balance)
       : d.current_balance * 0.05), 0);
-  const cash = opening + totalIncome + totalBorrowed - totalExpenses;
+  const cash = opening + totalIncome + totalBorrowed - totalExpenses - owedBack;
+  const owedToYou = lendingSummary(today);
   const balance = cash - totalSaved;
   const setAside = demoReserves().reduce((sum, r) => sum + r.amount, 0);
   const reserved = reservedTotals(
@@ -291,6 +305,7 @@ async function getDashboard(): Promise<DashboardData> {
     debtPayments,
     totalDebt: activeDebtsTotal,
     moneyKept: Math.max(cash, goalsSaved),
+    owedToUser: owedToYou.total,
   });
   const nextPayday = periodStart(index + 1, paydays, paidOn, demoJoined());
   const outlook = buildOutlook({
@@ -320,6 +335,9 @@ async function getDashboard(): Promise<DashboardData> {
     total_saved: totalSaved,
     monthly_income: monthlyIncome,
     monthly_borrowed: monthlyBorrowed,
+    monthly_lent: monthlyLent,
+    monthly_repaid: monthlyRepaid,
+    owed_to_you: owedToYou,
     budget_income: paydays.length ? monthlyIncome : budgetIncome,
     monthly_expenses: monthlyExpenses,
     monthly_saved: monthlySaved,
@@ -438,6 +456,9 @@ function getTransactions(params?: Record<string, string>): Promise<PaginatedTran
   });
 }
 
+/** Categories sort income and spending; borrowed and lent money is neither. */
+const hasCategory = (type: EntryType) => type === 'income' || type === 'expense';
+
 function createTransaction(data: CreateTransactionDTO): Promise<Transaction> {
   return delay().then(() => {
     const store = getDemoData();
@@ -450,16 +471,18 @@ function createTransaction(data: CreateTransactionDTO): Promise<Transaction> {
         current_balance: data.amount, interest_rate: 0, minimum_payment: 0, due_date: null, is_active: true,
       });
     }
+    const loan = data.type === 'lent' || data.type === 'repaid' ? loanForEntry({ ...data, type: data.type }) : null;
     const tx: DemoTransaction = {
       id: store.nextIds.transaction++,
       type: data.type,
       amount: data.amount,
-      category_id: data.type === 'borrowed' ? null : data.category_id ?? null,
-      description: data.description ?? null,
+      category_id: hasCategory(data.type) ? data.category_id ?? null : null,
+      description: data.description || (loan ? (data.type === 'lent' ? `Lent to ${loan.name}` : `${loan.name} paid me back`) : null),
       date: data.date || todayString(),
       created_at: new Date().toISOString(),
       wallet_id: data.wallet_id ?? null,
       debt_id: debtId,
+      loan_id: loan?.id ?? null,
     };
     store.transactions.push(tx);
     if (debtId && !data.new_debt) applyPaymentChange(tx, paymentEffect(tx));
@@ -475,10 +498,23 @@ function updateTransaction(id: number, data: UpdateTransactionDTO): Promise<Tran
     if (!tx) throw new Error('Transaction not found');
     const before = paymentEffect(tx);
     const typeBefore = tx.type;
+    // Checked first, so a refused change leaves the entry as it was.
+    const nextType = data.type ?? tx.type;
+    const loanBefore = tx.loan_id ?? null;
+    let loanId: number | null = null;
+    if (nextType === 'lent' || nextType === 'repaid') {
+      const amount = data.amount ?? tx.amount;
+      const counted = tx.type === 'repaid' ? tx : undefined;
+      if (data.loan_id || data.new_loan || nextType !== tx.type) loanId = loanForEntry({ ...data, type: nextType, amount }, counted).id;
+      else {
+        loanId = loanBefore;
+        if (loanId && nextType === 'repaid' && amount > tx.amount) loanForEntry({ type: nextType, amount, loan_id: loanId }, counted);
+      }
+    }
     if (data.type !== undefined) tx.type = data.type;
     if (data.amount !== undefined) tx.amount = data.amount;
     if (data.category_id !== undefined) tx.category_id = data.category_id;
-    if (tx.type === 'borrowed') tx.category_id = null;
+    if (!hasCategory(tx.type)) tx.category_id = null;
     if (data.description !== undefined) tx.description = data.description ?? null;
     if (data.date !== undefined && data.date) tx.date = data.date;
     if (data.wallet_id !== undefined) tx.wallet_id = data.wallet_id;
@@ -497,6 +533,8 @@ function updateTransaction(id: number, data: UpdateTransactionDTO): Promise<Tran
       tx.savings_goal_id = null;
       tx.reserve_id = null;
     }
+    tx.loan_id = loanId;
+    if (loanId !== loanBefore) tidyLoan(loanBefore);
     saveDemoData();
     return toTransaction(tx);
   });
@@ -509,7 +547,8 @@ function deleteTransaction(id: number): Promise<{ message: string; id: number }>
     if (idx === -1) throw new Error('Transaction not found');
     reopenPaidBill(id);
     applyPaymentChange(store.transactions[idx], -paymentEffect(store.transactions[idx]));
-    store.transactions.splice(idx, 1);
+    const [removed] = store.transactions.splice(idx, 1);
+    tidyLoan(removed.loan_id);
     saveDemoData();
     return { message: 'Transaction deleted', id };
   });

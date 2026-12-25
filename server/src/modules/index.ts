@@ -7,6 +7,7 @@ import { dishRoutes } from './cookbook';
 import { mealRoutes } from './meals';
 import { noteRoutes } from './notes';
 import { plannerRoutes } from './planner';
+import { lendingRoutes } from './lending';
 
 const MODULES = [
   { path: '/api/groceries', routes: groceryRoutes },
@@ -15,6 +16,7 @@ const MODULES = [
   { path: '/api/meals', routes: mealRoutes },
   { path: '/api/notes', routes: noteRoutes },
   { path: '/api/planner', routes: plannerRoutes },
+  { path: '/api/lending', routes: lendingRoutes },
 ];
 
 export function mountModules(app: Express, requireAuth: RequestHandler): void {

@@ -5,6 +5,10 @@ import { getToday } from '../utils/dates';
 import { userIdOf } from '../utils/user';
 import { withTransaction } from '../utils/db';
 import { applyPaymentChange, paymentEffect, reopenPaidItem } from '../services/ledger';
+import { isLending, LendingError, loanForEntry, tidyLoan } from '../services/lending';
+
+/** Categories sort income and spending; borrowed and lent money is neither. */
+const hasCategory = (type: string) => type === 'income' || type === 'expense';
 
 const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 50;
@@ -87,16 +91,19 @@ export async function createTransaction(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
     const { type, amount, category_id, description, date, wallet_id } = req.body;
-    // Categories sort income and spending; borrowed money is neither.
-    const category = type === 'borrowed' ? null : category_id || null;
+    const category = hasCategory(type) ? category_id || null : null;
 
-    const insert = (db: Pick<PoolClient, 'query'>, debtId: number | null) => db.query(
-      `INSERT INTO transactions (user_id, type, amount, category_id, description, date, wallet_id, debt_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-      [userId, type, amount, category, description || null, date || getToday(req), wallet_id ?? null, debtId]
+    const insert = (db: Pick<PoolClient, 'query'>, debtId: number | null, loan?: { id: number; name: string }) => db.query(
+      `INSERT INTO transactions (user_id, type, amount, category_id, description, date, wallet_id, debt_id, loan_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [userId, type, amount, category,
+        description || (loan ? (type === 'lent' ? `Lent to ${loan.name}` : `${loan.name} paid me back`) : null),
+        date || getToday(req), wallet_id ?? null, debtId, loan?.id ?? null]
     );
     const { debt_id, new_debt } = req.body;
-    const result = debt_id || new_debt ? await withTransaction(async client => {
+    const result = isLending(type) ? await withTransaction(async client =>
+      insert(client, null, await loanForEntry(client, userId, req.body))
+    ) : debt_id || new_debt ? await withTransaction(async client => {
       if (new_debt) {
         const debt = await client.query(
           `INSERT INTO debts (user_id, name, total_amount, current_balance) VALUES ($1, $2, $3, $3) RETURNING id`,
@@ -121,6 +128,7 @@ export async function createTransaction(req: Request, res: Response) {
 
     res.status(201).json(full.rows[0]);
   } catch (err: any) {
+    if (err instanceof LendingError) return res.status(err.status).json({ error: err.message });
     console.error('Error creating transaction:', err.message);
     res.status(500).json({ error: 'Failed to create transaction' });
   }
@@ -131,7 +139,7 @@ export async function updateTransaction(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
     const { id } = req.params;
-    const { type, amount, category_id, description, date, wallet_id } = req.body;
+    const { type, amount, category_id, description, date, wallet_id, loan_id, new_loan } = req.body;
 
     // Dynamic SET clause so partial updates work and null values can be set explicitly
     const setClauses: string[] = ['updated_at = NOW()'];
@@ -141,10 +149,10 @@ export async function updateTransaction(req: Request, res: Response) {
 
     if (type !== undefined) { setClauses.push(`type = $${idx++}`); params.push(type); }
     if (amount !== undefined) { setClauses.push(`amount = $${idx++}`); params.push(amount); }
-    if (category_id !== undefined || type === 'borrowed') {
+    if (category_id !== undefined || (type !== undefined && !hasCategory(type))) {
       categoryAt = params.length;
       setClauses.push(`category_id = $${idx++}`);
-      params.push(type === 'borrowed' ? null : category_id ?? null);
+      params.push(type !== undefined && !hasCategory(type) ? null : category_id ?? null);
     }
     if (description !== undefined) { setClauses.push(`description = $${idx++}`); params.push(description ?? null); }
     if (date !== undefined) { setClauses.push(`date = $${idx++}`); params.push(date); }
@@ -159,8 +167,24 @@ export async function updateTransaction(req: Request, res: Response) {
       const before = (await client.query(
         'SELECT * FROM transactions WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, userId])).rows[0];
       if (!before) return false;
-      // Borrowed money has no category, also when only that was sent.
-      if (type === undefined && before.type === 'borrowed' && categoryAt >= 0) params[categoryAt] = null;
+      // Borrowed and lent money has no category, also when only that was sent.
+      if (type === undefined && !hasCategory(before.type) && categoryAt >= 0) params[categoryAt] = null;
+      // Whose loan it belongs to from now on. An entry whose loan was removed
+      // can be edited without choosing another.
+      const nextType: string = type ?? before.type;
+      let loanId: number | null = null;
+      if (!isLending(nextType)) {
+        if (loan_id || new_loan) throw new LendingError(400, 'Only money lent or paid back belongs to a loan');
+      } else if (loan_id || new_loan || nextType !== before.type) {
+        const counted = before.type === 'repaid' ? before : undefined;
+        loanId = (await loanForEntry(client, userId,
+          { type: nextType, amount: amount ?? Number(before.amount), loan_id, new_loan }, counted)).id;
+      } else {
+        loanId = before.loan_id;
+        if (loanId && nextType === 'repaid' && amount > Number(before.amount)) {
+          await loanForEntry(client, userId, { type: nextType, amount, loan_id: loanId }, before);
+        }
+      }
       const after = (await client.query(
         `UPDATE transactions SET ${setClauses.join(', ')} WHERE id = $${idx} ${whereClause} RETURNING *`,
         params
@@ -182,6 +206,10 @@ export async function updateTransaction(req: Request, res: Response) {
         await client.query(
           'UPDATE transactions SET debt_id = NULL, savings_goal_id = NULL, reserve_id = NULL WHERE id = $1', [before.id]);
       }
+      if (loanId !== before.loan_id) {
+        await client.query('UPDATE transactions SET loan_id = $1 WHERE id = $2', [loanId, before.id]);
+        await tidyLoan(client, userId, before.loan_id);
+      }
       return true;
     });
 
@@ -198,6 +226,7 @@ export async function updateTransaction(req: Request, res: Response) {
 
     res.json(full.rows[0]);
   } catch (err: any) {
+    if (err instanceof LendingError) return res.status(err.status).json({ error: err.message });
     console.error('Error updating transaction:', err.message);
     res.status(500).json({ error: 'Failed to update transaction' });
   }
@@ -216,6 +245,7 @@ export async function deleteTransaction(req: Request, res: Response) {
       await reopenPaidItem(client, userId, before.id);
       await client.query('DELETE FROM transactions WHERE id = $1 AND user_id = $2', [id, userId]);
       await applyPaymentChange(client, userId, before, -paymentEffect(before));
+      await tidyLoan(client, userId, before.loan_id);
       return true;
     });
     if (!found) {

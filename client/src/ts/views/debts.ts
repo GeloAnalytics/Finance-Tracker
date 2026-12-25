@@ -7,6 +7,7 @@ import { peso } from '../utils/format.js';
 import { dueState, formatDate, todayString } from '../utils/date.js';
 import { debtDueDate } from '../utils/budget-math.js';
 import { fillWalletSelect, walletField, walletValue } from '../utils/wallet-select.js';
+import { lendingCard, mountLending } from '../modules/lending/section.js';
 
 export const renderDebts = async () => {
   const container = document.getElementById('page-container');
@@ -16,7 +17,7 @@ export const renderDebts = async () => {
     <div class="page-header">
       <div>
         <h2 class="page-title">Debts</h2>
-        <p class="page-subtitle">What you owe, and a plan to clear it.</p>
+        <p class="page-subtitle">What you owe, a plan to clear it, and what others owe you.</p>
       </div>
       <button type="button" class="btn btn-primary" id="btn-new-debt">${icon('add')}Add debt</button>
     </div>
@@ -50,7 +51,10 @@ export const renderDebts = async () => {
       <div class="card-head"><h3>Your debts</h3></div>
       <div id="debt-list" class="rows"><div class="empty-state">Loading debts…</div></div>
     </section>
+
+    ${lendingCard()}
   `;
+  mountLending();
 
   // Append Modal HTML to body
   document.getElementById('debt-modal')?.remove();

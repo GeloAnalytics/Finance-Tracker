@@ -382,6 +382,77 @@ async function categoriesAndSync() {
   await call('post', '/transactions', { type: 'borrowed', amount: 5, debt_id: 99999999 }, 404);
   await call('delete', `/transactions/${cash.id}`);
 
+  // ── Money lent to others ─────────────────────────────────────────
+  // Net worth never counts a balance below zero, so there has to be money to lend.
+  const funds = await call('post', '/transactions', { type: 'income', amount: 5000, category_id: rest.category_id, description: 'x' }, 201);
+  const beforeLending = await overview();
+  const lent = await call('post', '/transactions',
+    { type: 'lent', amount: 1000, category_id: rest.category_id, new_loan: { name: 'Ana', due_date: dayAfter(-2) } }, 201);
+  assert.deepEqual([lent.category_id, lent.description], [null, 'Lent to Ana']);
+  const person = async () => (await call('get', '/lending')).data.find(l => l.id === lent.loan_id);
+  const afterLending = await overview();
+  assert.equal(afterLending.total_balance, beforeLending.total_balance - 1000);
+  assert.equal((await call('get', '/wallets')).total, afterLending.total_balance, 'wallets agree');
+  assert.deepEqual([afterLending.monthly_income, afterLending.monthly_expenses, afterLending.monthly_lent],
+    [beforeLending.monthly_income, beforeLending.monthly_expenses, 1000]);
+  assert.deepEqual(afterLending.owed_to_you,
+    { total: 1000, people: 1, late: [{ name: 'Ana', amount: 1000, due_date: dayAfter(-2) }] });
+  assert.equal(afterLending.overall.net_worth, beforeLending.overall.net_worth, 'lending makes nobody poorer');
+  const told = await getFinancialContext(userId, today);
+  assert.match(told, /not paid back yet: ₱1,000, ₱1,000 of it past the agreed date/);
+  assert.doesNotMatch(told, /Ana/, 'who owes it is not sent');
+
+  const back = await call('post', '/transactions', { type: 'repaid', amount: 400, loan_id: lent.loan_id }, 201);
+  assert.equal(back.description, 'Ana paid me back');
+  assert.deepEqual([(await person()).owed, (await overview()).monthly_repaid, (await overview()).monthly_income],
+    [600, 400, beforeLending.monthly_income]);
+  await call('post', '/transactions', { type: 'repaid', amount: 600.01, loan_id: lent.loan_id }, 400);
+  await call('put', `/transactions/${back.id}`, { amount: 1000.01 }, 400);
+  assert.equal((await person()).repaid, 400, 'a refused change saves nothing');
+  await call('put', `/transactions/${back.id}`, { amount: 1000, category_id: rest.category_id });
+  assert.equal((await person()).owed, 0);
+  assert.equal((await call('get', '/transactions?type=repaid')).data[0].category_id, null);
+
+  const again = await call('post', '/transactions', { type: 'lent', amount: 50, new_loan: { name: 'ANA' } }, 201);
+  assert.equal(again.loan_id, lent.loan_id, 'the same person');
+  assert.deepEqual([(await person()).owed, (await person()).due_date], [50, null], 'an old date does not carry over');
+  await call('put', `/lending/${lent.loan_id}`, { due_date: today, forgiven: true });
+  assert.deepEqual([(await person()).owed, (await person()).due_date, (await person()).forgiven], [0, today, true]);
+
+  const spent = await call('post', '/transactions', { type: 'expense', amount: 300, category_id: rest.category_id, description: 'x' }, 201);
+  await call('put', `/transactions/${spent.id}`, { type: 'lent' }, 400);
+  const turned = await call('put', `/transactions/${spent.id}`, { type: 'lent', new_loan: { name: 'Ben' } });
+  assert.deepEqual([turned.type, turned.category_id, turned.description], ['lent', null, 'x']);
+  const older = await call('post', '/lending', { name: 'ben', amount: 70 }, 201);
+  assert.deepEqual([older.id, older.lent, older.owed], [turned.loan_id, 370, 370]);
+  await call('put', `/transactions/${spent.id}`, { type: 'income' });
+  assert.equal((await call('get', '/lending')).data.find(l => l.id === older.id).owed, 70, 'income is not a loan');
+  await call('delete', `/lending/${older.id}`);
+
+  for (const wrong of [{ type: 'lent' }, { type: 'repaid' }, { type: 'repaid', new_loan: { name: 'Z' } },
+    { type: 'lent', loan_id: lent.loan_id, new_loan: { name: 'Z' } }, { type: 'expense', loan_id: lent.loan_id }]) {
+    await call('post', '/transactions', { amount: 5, ...wrong }, 400);
+  }
+  await call('post', '/transactions', { type: 'lent', amount: 5, loan_id: 99999999 }, 404);
+  await call('put', `/transactions/${spent.id}`, { loan_id: lent.loan_id }, 400);
+  await call('put', '/lending/99999999', { forgiven: true }, 404);
+  await call('put', '/lending/abc', { forgiven: true }, 400);
+  await call('post', '/lending', { name: ' ', amount: 5 }, 400);
+  const outsider = await request(app).post('/api/auth/register')
+    .send({ username: `${who}_l`, email: `${who}_l@example.com`, password: 'SmokeTest123!' });
+  const asOutsider = (method, path, body) => request(app)[method](`/api${path}`)
+    .set({ Authorization: `Bearer ${outsider.body.token}`, 'X-Client-Date': today }).send(body);
+  assert.equal((await asOutsider('get', '/lending')).body.data.length, 0);
+  assert.equal((await asOutsider('put', `/lending/${lent.loan_id}`, { name: 'Mine' })).status, 404);
+  assert.equal((await asOutsider('delete', `/lending/${lent.loan_id}`)).status, 404);
+  assert.equal((await asOutsider('post', '/transactions', { type: 'repaid', amount: 1, loan_id: lent.loan_id })).status, 404);
+  assert.equal((await asOutsider('post', '/transactions', { type: 'lent', amount: 1, loan_id: lent.loan_id })).status, 404);
+  await pool.query('DELETE FROM users WHERE id = $1', [outsider.body.user.id]);
+  assert.equal((await call('get', '/account/export')).loans_given.length, 1);
+  for (const t of [lent, back, again, spent, funds]) await call('delete', `/transactions/${t.id}`);
+  assert.equal(await person(), undefined, 'with nothing lent there is nobody to list');
+  assert.equal((await overview()).total_balance, beforeLending.total_balance - 5000);
+
   // ── Savings ──────────────────────────────────────────────────────
   // Even with every savings category removed, a contribution counts as saved.
   for (const c of (await list()).filter(c => c.budget_group === 'savings')) await call('delete', `/categories/${c.id}`);

@@ -32,7 +32,17 @@ export const deleteAccountSchema = z.object({
 });
 
 // Transaction schemas
-const entryType = z.enum(['income', 'expense', 'borrowed']);
+const entryType = z.enum(['income', 'expense', 'borrowed', 'lent', 'repaid']);
+const lendingType = (type?: string) => type === 'lent' || type === 'repaid';
+
+// Money lent or paid back only: whose loan it is, or a new person to lend to.
+const loanFields = {
+  loan_id: optionalId,
+  new_loan: z.object({
+    name: z.string().trim().min(1).max(100),
+    due_date: dateOnly.nullable().optional(),
+  }).optional(),
+};
 
 export const createTransactionSchema = z.object({
   type: entryType,
@@ -44,10 +54,17 @@ export const createTransactionSchema = z.object({
   // Borrowed money only: the debt it adds to, or a new one to list.
   debt_id: optionalId,
   new_debt: z.boolean().optional(),
+  ...loanFields,
 }).refine((data) => data.type === 'borrowed' || (!data.debt_id && !data.new_debt), {
   message: 'Only borrowed money can add to a debt',
 }).refine((data) => !(data.debt_id && data.new_debt), {
   message: 'Choose one debt',
+}).refine((data) => lendingType(data.type) || (!data.loan_id && !data.new_loan), {
+  message: 'Only money lent or paid back belongs to a loan',
+}).refine((data) => data.type !== 'lent' || !!data.loan_id !== !!data.new_loan, {
+  message: 'Say who you lent it to',
+}).refine((data) => data.type !== 'repaid' || (!!data.loan_id && !data.new_loan), {
+  message: 'Say who paid you back',
 });
 
 export const updateTransactionSchema = z.object({
@@ -57,8 +74,11 @@ export const updateTransactionSchema = z.object({
   description: z.string().trim().max(500).nullable().optional(),
   date: dateOnly.optional(),
   wallet_id: optionalId,
+  ...loanFields,
 }).refine(data => Object.keys(data).length > 0, {
   message: 'At least one field must be provided for update',
+}).refine((data) => !(data.loan_id && data.new_loan), {
+  message: 'Choose one person',
 });
 
 // Debt schemas

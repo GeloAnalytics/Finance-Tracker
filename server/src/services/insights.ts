@@ -7,7 +7,7 @@ import { calculateHealth, HealthResult } from './health';
 /** Transactions, one row each or summed by day and category. */
 export interface MoneyRow {
   date: string;
-  type: 'income' | 'expense' | 'borrowed';
+  type: 'income' | 'expense' | 'borrowed' | 'lent' | 'repaid';
   amount: number;
   category_id: number | null;
   name: string | null;
@@ -34,6 +34,8 @@ export interface InsightInput {
   totalDebt: number;
   /** Cash and savings together. */
   moneyKept: number;
+  /** Lent to others and expected back. */
+  owedToUser?: number;
 }
 
 export interface CategoryAmount {
@@ -84,7 +86,8 @@ const addDay = (date: string, days: number) => new Date(Date.parse(date) + days 
 
 /**
  * Money under a savings category is set aside, or coming back; not spent or
- * earned. Borrowed money has to be paid back, so it is not earned either.
+ * earned. Borrowed money has to be paid back, so it is not earned either, and
+ * money lent out and paid back is the user's own all along.
  */
 function totals(rows: MoneyRow[]) {
   let income = 0, spending = 0, saved = 0, borrowed = 0;
@@ -92,7 +95,7 @@ function totals(rows: MoneyRow[]) {
     if (row.budget_group === 'savings') saved += row.type === 'expense' ? row.amount : -row.amount;
     else if (row.type === 'income') income += row.amount;
     else if (row.type === 'borrowed') borrowed += row.amount;
-    else spending += row.amount;
+    else if (row.type === 'expense') spending += row.amount;
   }
   return { income: round(income), spending: round(spending), saved: round(saved), borrowed: round(borrowed) };
 }
@@ -238,7 +241,7 @@ export function buildInsights(input: InsightInput): Insights {
       monthly_borrowed: round(all.borrowed / months),
       savings_rate: all.income > 0 ? (all.income - all.spending) / all.income : null,
       everyday_a_day: round(everyday / stretchDays),
-      net_worth: round(input.moneyKept - input.totalDebt),
+      net_worth: round(input.moneyKept + (input.owedToUser ?? 0) - input.totalDebt),
       money_kept: round(input.moneyKept),
       months_covered: monthlySpending > 0 ? Math.max(input.moneyKept, 0) / monthlySpending : null,
       debt_share: monthlyIncome > 0 ? input.debtPayments / monthlyIncome : null,

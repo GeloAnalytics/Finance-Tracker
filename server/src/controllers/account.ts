@@ -12,6 +12,7 @@ const EXPORT_TABLES = [
   'wallets',
   'wallet_transfers',
   'reserves',
+  'loans_given',
   'transactions',
   'budgets',
   'user_budget_allocations',

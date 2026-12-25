@@ -141,6 +141,19 @@ describe('the big picture', () => {
     expect(build({ paydays: [], today: '2026-12-20' }).overall).toMatchObject({ periods: 1, from: '2026-11-01' });
   });
 
+  it('counts money lent as neither spending nor lost', () => {
+    const entry = (type: 'lent' | 'repaid', amount: number) =>
+      ({ ...row('2026-12-02', 'expense', amount), type, category_id: null, budget_group: null });
+    const before = build();
+    const rows = [...input.rows, entry('lent', 1000), entry('repaid', 400)];
+    const after = build({ rows, moneyKept: input.moneyKept - 600, owedToUser: 600 });
+    expect(after.overall.net_worth).toBe(before.overall.net_worth);
+    expect(after.overall.monthly_spending).toBe(before.overall.monthly_spending);
+    expect(after.overall.monthly_income).toBe(before.overall.monthly_income);
+    expect(after.recorded).toEqual(before.recorded);
+    expect(after.months).toEqual(before.months);
+  });
+
   it('keeps borrowed money out of income and savings', () => {
     const loan = { ...row('2026-12-02', 'expense', 6000), type: 'borrowed' as const, category_id: null, budget_group: null };
     const [before, after] = [build(), build({ rows: [...input.rows, loan] })];

@@ -73,11 +73,14 @@ function renderBalance(summary: DashboardData): string {
         ${Math.abs(summary.total_balance - summary.outlook.balance_today) >= 0.005
           ? `<div class="label">${peso(summary.total_balance)} with entries dated after today</div>` : ''}
         ${summary.total_saved > 0 ? `<div class="label">plus ${peso(summary.total_saved)} in savings and investments</div>` : ''}
+        ${summary.owed_to_you.total > 0 ? `<div class="label">${peso(summary.owed_to_you.total)} lent out, not counted here</div>` : ''}
         <div class="balance-flows">
           <div class="in"><span class="label">Income${span}</span><strong>${peso(summary.monthly_income)}</strong></div>
           <div><span class="label">Spent${span}</span><strong>${peso(summary.monthly_expenses)}</strong></div>
           <div><span class="label">Saved${span}</span><strong>${peso(summary.monthly_saved)}</strong></div>
           ${summary.monthly_borrowed > 0 ? `<div><span class="label">Borrowed${span}</span><strong>${peso(summary.monthly_borrowed)}</strong></div>` : ''}
+          ${summary.monthly_lent > 0 ? `<div><span class="label">Lent${span}</span><strong>${peso(summary.monthly_lent)}</strong></div>` : ''}
+          ${summary.monthly_repaid > 0 ? `<div><span class="label">Paid back to you${span}</span><strong>${peso(summary.monthly_repaid)}</strong></div>` : ''}
         </div>
         <div class="label balance-period">
           ${byPay ? `${periodLabel(period)} ·` : ''}
@@ -170,16 +173,18 @@ function renderNow(summary: DashboardData): string {
 
 /** The big picture: where things stand, and everything recorded so far. */
 function renderBig(summary: DashboardData): string {
-  const { overall, recorded } = summary;
+  const { overall, recorded, owed_to_you: owed } = summary;
   const { debt } = summary.outlook;
   const since = `Since ${formatDate(recorded.since)}`;
   return `
     <section class="stat-row">
       ${stat('wallet', 'Net worth', `<span class="${overall.net_worth < 0 ? 'negative' : ''}">${peso(overall.net_worth)}</span>`,
-        `Cash and savings of ${peso(overall.money_kept)}, less ${peso(summary.active_debts_total)} of debt`)}
+        `Cash and savings of ${peso(overall.money_kept)}${owed.total > 0 ? ` and ${peso(owed.total)} owed to you` : ''}, less ${peso(summary.active_debts_total)} of debt`)}
       ${stat('debts', 'Total debt', peso(summary.active_debts_total),
         summary.active_debts_total <= 0 ? 'Nothing owed'
           : `${debt.months_left === null ? 'Minimum payments do not clear it' : `Clear by ${monthsAhead(debt.months_left)} at the minimums`}${debt.interest_a_month > 0 ? ` · ${peso(debt.interest_a_month)} interest a month` : ''}`)}
+      ${owed.total > 0 ? stat('wallet', 'Owed to you', peso(owed.total),
+        `${owed.people === 1 ? '1 person' : `${owed.people} people`}${owed.late.length ? `, ${owed.late.length} late` : ''}`) : ''}
       ${stat('savings', 'Put in savings', peso(summary.total_saved), since)}
       ${stat('activity', 'All income', peso(summary.total_income), since)}
       ${stat('activity', 'All spending', peso(summary.total_expenses), since)}

@@ -3,7 +3,7 @@ import pool from '../db/connection';
 import { getToday } from '../utils/dates';
 import { userIdOf } from '../utils/user';
 
-const NET = "COALESCE(SUM(CASE WHEN type = 'expense' THEN -amount ELSE amount END), 0)";
+const NET = "COALESCE(SUM(CASE WHEN type IN ('expense', 'lent') THEN -amount ELSE amount END), 0)";
 const cents = (value: number) => Math.round(value * 100) / 100;
 
 const idOf = (value: string) => {
