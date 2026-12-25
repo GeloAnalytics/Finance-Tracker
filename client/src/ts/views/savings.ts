@@ -216,22 +216,16 @@ export const renderSavings = async () => {
   // ── Load Savings Goals ───────────────────────────────────────────────────────
   const loadSavings = async () => {
     try {
-      const [response, summary] = await Promise.all([api.getSavings(), api.getDashboard().catch(() => null)]);
+      const response = await api.getSavings();
       goalsCache = response.data ?? [];
       const list = document.getElementById('savings-list');
       if (!list) return;
 
-      // What the dated goals ask for each month, against what is usually kept.
+      // What the dated goals ask for each month.
       const pace = document.getElementById('savings-pace')!;
       const needed = goalsCache.reduce((sum, g) => sum + (monthlyNeeded(g) ?? 0), 0);
       pace.classList.toggle('hidden', !needed);
-      if (needed) {
-        const kept = summary?.overall.periods ? summary.overall.monthly_income - summary.overall.monthly_spending : null;
-        pace.innerHTML = `Your goals with a date need <strong>${peso(needed)}</strong> a month.${kept === null ? ''
-          : kept >= needed ? ` You keep about ${peso(kept)} a month, enough for that.`
-            : kept > 0 ? ` You keep about ${peso(kept)} a month, so a later date or a smaller target would fit better.`
-              : ' Your spending has been taking all of your income, so they are out of reach for now.'}`;
-      }
+      if (needed) pace.innerHTML = `Your goals with a date need <strong>${peso(needed)}</strong> a month.`;
 
       if (goalsCache.length === 0) {
         list.innerHTML = '<div class="card empty-state"><strong>No savings goals yet.</strong><span>Start with an emergency fund, a trip, or something you want to buy.</span></div>';

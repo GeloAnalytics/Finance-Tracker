@@ -69,6 +69,8 @@ export interface Insights {
     earlier_monthly_spending: number | null;
     categories: CategoryAmount[];
   };
+  /** Everything recorded: plain totals, not averages. */
+  recorded: { since: string; borrowed: number; categories: CategoryAmount[] };
   health: HealthResult;
   /** The last six calendar months that have records. */
   months: { start: string; income: number; expenses: number; saved: number }[];
@@ -241,6 +243,11 @@ export function buildInsights(input: InsightInput): Insights {
       debt_share: monthlyIncome > 0 ? input.debtPayments / monthlyIncome : null,
       earlier_monthly_spending: earlierSpending,
       categories: byCategory(stretch).slice(0, 6).map(({ id: _id, ...c }) => ({ ...c, amount: round(c.amount / months) })),
+    },
+    recorded: {
+      since: firstRecord,
+      borrowed: totals(rows).borrowed,
+      categories: byCategory(rows).slice(0, 6).map(({ id: _id, ...c }) => c),
     },
     health,
     months: [...byMonth.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, list]) => {

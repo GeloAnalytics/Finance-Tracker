@@ -189,7 +189,7 @@ export function mountPlanCards(onPickPeriod: (date: string) => void, onChange: (
           <button type="submit" class="btn btn-secondary" id="income-save">Add</button>
           <button type="button" class="btn btn-ghost hidden" id="income-cancel">Cancel</button>
         </form>
-        <p class="form-hint">A line named Salary takes the place of the usual salary; anything else is added to it.</p>
+        <p class="form-hint">A line named Salary takes the place of the expected salary; anything else is added to it.</p>
       `}
     `;
   };

@@ -331,6 +331,7 @@ async function getDashboard(): Promise<DashboardData> {
     health_factors: insights.health.factors,
     current: insights.current,
     overall: insights.overall,
+    recorded: insights.recorded,
     month_trend: insights.months,
     spending_by_category: insights.current.categories.map((c, i) => ({ ...c, color: CHART_COLORS[i % CHART_COLORS.length] })),
     monthly_trend: monthlyTrend,

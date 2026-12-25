@@ -193,6 +193,7 @@ export async function loadOverview(userId: number, today: string) {
     health_factors: insights.health.factors,
     current: insights.current,
     overall: insights.overall,
+    recorded: insights.recorded,
     month_trend: insights.months,
     spending_by_category: insights.current.categories.map((c, i) => ({ ...c, color: CHART_COLORS[i % CHART_COLORS.length] })),
     monthly_trend: Object.entries(trendMap).map(([start, v]) => ({ start, ...v })),

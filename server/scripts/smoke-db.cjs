@@ -632,6 +632,7 @@ async function payPeriods() {
   // The pay period before today's is complete, so the big picture uses it.
   assert.ok(now.outlook.days_left > 0 && now.overall.periods === 1 && now.overall.to < period.start);
   assert.equal(now.overall.monthly_income, 9999 * 2, 'one of two paydays is half a month');
+  assert.ok(now.recorded.since <= dayBefore && now.recorded.borrowed === 0 && now.recorded.categories.length > 0);
 
   assert.deepEqual((await call('get', '/account/export')).account.pay_days, [15, 30]);
   await join(today, true);
