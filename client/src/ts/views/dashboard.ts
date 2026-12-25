@@ -6,8 +6,9 @@ Chart.register(BarController, BarElement, CategoryScale, LinearScale, Legend, To
 import { api } from '../api.js';
 import { escapeHtml } from '../utils/sanitize.js';
 import { formatDate, dueState, todayString } from '../utils/date.js';
-import { openPaydayDialog, periodLabel } from '../utils/paydays.js';
-import { debtDueDate } from '../utils/budget-math.js';
+import { openPaydayDialog, periodLabel, periodUnit } from '../utils/paydays.js';
+import { needsAttention } from '../utils/attention.js';
+import { entryAmount, entryCategory } from '../utils/entry.js';
 import { peso, token } from '../utils/format.js';
 import { icon, IconName } from '../icons.js';
 import type { Transaction, DashboardData } from '../types.js';
@@ -36,13 +37,16 @@ const shortDate = (value: string) => formatDate(value, { month: 'short', day: 'n
 
 const rating = (score: number) => (score >= 80 ? 'Strong' : score >= 60 ? 'Fair' : score >= 40 ? 'Needs work' : 'At risk');
 
-/** "pay period" for an account with paydays, otherwise "month". */
-const unitOf = (summary: DashboardData) => (summary.period.paydays.length ? 'pay period' : 'month');
+const unitOf = (summary: DashboardData) => periodUnit(summary.period.paydays);
 
 /** How much of the balance is not already spoken for, and what is holding the rest. */
 function renderReserved(summary: DashboardData): string {
-  const { reserved, free_to_spend: free } = summary;
-  const span = summary.period.paydays.length ? 'pay period' : 'month';
+  const { reserved, free_to_spend: free, outlook } = summary;
+  // Due by the next payday but not today, so not part of what is reserved.
+  const coming = outlook.due.items
+    .filter((item) => !item.date || item.date > todayString())
+    .reduce((sum, item) => sum + item.amount, 0);
+  const span = unitOf(summary);
   const line = (label: string, note: string, amount: number, href: string) => `
     <div class="row">
       <span class="tile">${icon(href === '#bills' ? 'bills' : 'budget', 16)}</span>
@@ -54,11 +58,13 @@ function renderReserved(summary: DashboardData): string {
     <section class="card" aria-label="Free to spend">
       <div class="card-head">
         <h3>Free to spend</h3>
-        <span class="stat-value ${free < 0 ? 'negative' : 'positive'}">${peso(free)}</span>
+        <span class="stat-value ${free < 0 ? 'negative' : outlook.left < 0 ? '' : 'positive'}">${peso(free)}</span>
       </div>
       <p class="muted">${free < 0
         ? 'You have reserved more than is in your balance.'
-        : `Your balance less ${peso(reserved.total)} that is already spoken for.`}</p>
+        : reserved.total > 0 ? `Your balance less ${peso(reserved.total)} that is already spoken for.`
+          : 'Nothing in your balance is spoken for yet.'}${coming > 0
+        ? ` Another ${peso(coming)} falls due before ${shortDate(summary.period.next_payday)}; it is taken out here on its due date.` : ''}</p>
       ${reserved.total > 0 ? `<div class="rows">
         ${reserved.budgets ? line('Left in budget limits', `This ${span}’s limits you have not spent yet`, reserved.budgets, '#budget') : ''}
         ${reserved.bills ? line('Bills due now', 'Due today or overdue, and not covered by a limit', reserved.bills, '#bills') : ''}
@@ -78,17 +84,20 @@ function renderBalance(summary: DashboardData): string {
   return `
     <section class="balance-card" aria-label="Balance">
       <div>
-        <div class="label">Available balance</div>
-        <div class="balance-figure">${peso(summary.total_balance)}</div>
+        <div class="label">Available balance today</div>
+        <div class="balance-figure">${peso(summary.outlook.balance_today)}</div>
+        ${Math.abs(summary.total_balance - summary.outlook.balance_today) >= 0.005
+          ? `<div class="label">${peso(summary.total_balance)} with entries dated after today</div>` : ''}
         ${summary.total_saved > 0 ? `<div class="label">plus ${peso(summary.total_saved)} in savings and investments</div>` : ''}
         <div class="balance-flows">
           <div class="in"><span class="label">Income${span}</span><strong>${peso(summary.monthly_income)}</strong></div>
           <div><span class="label">Spent${span}</span><strong>${peso(summary.monthly_expenses)}</strong></div>
           <div><span class="label">Saved${span}</span><strong>${peso(summary.monthly_saved)}</strong></div>
+          ${summary.monthly_borrowed > 0 ? `<div><span class="label">Borrowed${span}</span><strong>${peso(summary.monthly_borrowed)}</strong></div>` : ''}
         </div>
         <div class="label balance-period">
-          ${byPay ? `Pay period ${periodLabel(period)} ·` : ''}
-          <button type="button" class="link-button" id="btn-paydays">${byPay ? 'Change paydays' : 'Paid twice a month? Set your paydays'}</button>
+          ${byPay ? `${periodLabel(period)} ·` : ''}
+          <button type="button" class="link-button" id="btn-paydays">${byPay ? 'Change period' : 'Not from the 1st? Change your budget period'}</button>
         </div>
       </div>
       <button type="button" class="health health-button" data-view="big" aria-label="See how your financial health is worked out">
@@ -99,44 +108,90 @@ function renderBalance(summary: DashboardData): string {
   `;
 }
 
-/** The small picture: how the current period is going. */
+/** Months from now as a month and year. */
+const monthsAhead = (months: number) => {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth() + months, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+};
+
+/** What an average month leaves after spending. */
+function keptStat({ overall }: DashboardData): string {
+  const kept = overall.monthly_income - overall.monthly_spending;
+  const rate = overall.savings_rate;
+  const known = overall.monthly_income > 0 || overall.monthly_spending > 0;
+  const basis = overall.periods ? 'on average' : 'early estimate';
+  return stat('trend', kept < 0 ? 'Overspent a month' : 'Kept a month',
+    known ? `<span class="${kept < 0 ? 'negative' : 'positive'}">${peso(Math.abs(kept))}</span>` : '—',
+    !known ? 'Record income and spending to see this'
+      : kept < 0 || rate === null ? `More than came in, ${basis}` : `${percent(rate)} of your income, ${basis}`);
+}
+
+/** What to act on, or that nothing needs it. */
+function renderAttention(summary: DashboardData): string {
+  const items = needsAttention(summary);
+  return `
+    <section class="card" aria-label="Needs your attention">
+      <div class="card-head"><h3>Needs your attention</h3></div>
+      <div class="rows">
+        ${items.length ? items.map((item) => `
+          <div class="row">
+            <span class="tile tone-${item.tone}">${icon('info', 16)}</span>
+            <div>
+              <div class="row-title">${escapeHtml(item.title)}</div>
+              <div class="row-meta">${escapeHtml(item.detail)}</div>
+            </div>
+            <a class="btn btn-ghost btn-sm" href="${item.href}">${item.action}</a>
+          </div>`).join('') : '<div class="empty-state">Nothing right now. What is due is covered.</div>'}
+      </div>
+    </section>
+  `;
+}
+
+/** The small picture: getting to the next payday, and what follows it. */
 function renderNow(summary: DashboardData): string {
-  const { current, period } = summary;
+  const { current, outlook, period } = summary;
+  const { due, next } = outlook;
   const byPay = period.paydays.length > 0;
   const unit = unitOf(summary);
+  const payday = shortDate(period.next_payday);
+  const days = `${outlook.days_left} day${outlook.days_left === 1 ? '' : 's'}`;
+  const expected = outlook.still_expected > 0 ? ` · ${peso(outlook.still_expected)} still to come in` : '';
   const change = current.previous_spending === null ? null : summary.monthly_expenses - current.previous_spending;
-  const limits = current.limits;
-  const used = limits && limits.total > 0 ? limits.spent / limits.total : null;
-  const until = `${current.days_left} day${current.days_left === 1 ? '' : 's'}, until ${shortDate(period.next_payday)}`;
-  const last = byPay ? 'pay' : 'month';
+  const first = due.items[0];
   return `
     <section class="stat-row pairs">
-      ${stat('wallet', byPay ? 'Left from this pay' : 'Left from this month', `<span class="${current.left < 0 ? 'negative' : ''}">${peso(current.left)}</span>`,
-        current.left < 0 ? 'Spent and saved more than came in' : 'Income less spent and saved')}
-      ${stat('budget', 'You can use a day', peso(current.per_day),
-        `For ${until}${current.bills_before_next > 0 ? ` · ${peso(current.bills_before_next)} in bills falls due first, not taken out` : ''}`)}
-      ${stat('activity', `Spending vs last ${last}`, change === null ? '—' : `<span class="${change > 0 ? 'negative' : 'positive'}">${peso(Math.abs(change))}</span>`,
-        change === null ? `Needs a full earlier ${unit}` : `${change > 0 ? 'More' : 'Less'} than by the same day last ${last}`)}
-      ${stat('budget', 'Limits used', used === null ? '—' : percent(used),
-        limits && used !== null
-          ? `${peso(limits.spent)} of ${peso(limits.total)}, with ${percent(current.day / current.days)} of the ${unit} gone`
-          : `No limits for this ${unit}`)}
+      ${stat('wallet', outlook.left < 0 ? `Short before ${payday}` : `Yours until ${payday}`,
+        `<span class="${outlook.left < 0 ? 'negative' : 'positive'}">${peso(Math.abs(outlook.left))}</span>`,
+        `${outlook.left < 0 ? 'After bills, debts and money set aside' : `${peso(outlook.per_day)} a day for ${days}, bills taken out`}${expected}`)}
+      ${stat('bills', `To pay before ${payday}`, peso(due.total),
+        !first ? 'Nothing left to pay'
+          : `${due.items.length} payment${due.items.length === 1 ? '' : 's'}, first ${escapeHtml(first.name)}${first.overdue ? ', past due' : first.date ? ` on ${shortDate(first.date)}` : ''}`)}
+      ${stat('budget', `Next ${period.paydays.length > 1 ? 'pay' : 'month'}, after bills`,
+        next.income > 0 ? `<span class="${next.left < 0 ? 'negative' : ''}">${peso(next.left)}</span>` : '—',
+        next.income > 0 ? `${peso(next.income)} coming in, ${[
+          next.due > 0 || !next.recorded ? `${peso(next.due)} due` : '', next.recorded > 0 ? `${peso(next.recorded)} already recorded` : '',
+        ].filter(Boolean).join(', ')}`
+          : `${next.due > 0 ? `${peso(next.due)} due. ` : ''}Add expected income in Budget`)}
+      ${keptStat(summary)}
     </section>
+    ${renderAttention(summary)}
     ${renderReserved(summary)}
     <div class="split">
       <section class="card">
-        <div class="card-head"><h3>Where it went</h3><span class="muted">This ${unit}</span></div>
+        <div class="card-head"><h3>Where it went</h3><span class="muted">${change === null ? `This ${unit}`
+          : Math.abs(change) < 0.005 ? `Same as last ${unit} by this day`
+            : `${peso(Math.abs(change))} ${change > 0 ? 'more' : 'less'} than last ${unit} by this day`}</span></div>
         ${renderCategories(summary)}
       </section>
       ${byPay ? `<section class="card">
-        <div class="card-head"><h3>Pay by pay</h3><span class="muted">6 pay periods</span></div>
+        <div class="card-head"><h3>${period.paydays.length > 1 ? 'Pay by pay' : 'Month by month'}</h3><span class="muted">Last 6, by start date</span></div>
         <div class="chart-box"><canvas id="chart-now"></canvas></div>
       </section>` : ''}
     </div>
     <div class="split">
       <section class="card">
         <div class="card-head"><h3>Coming up</h3><a href="#bills" class="btn btn-ghost btn-sm">View all</a></div>
-        <div class="rows">${renderUpcomingBills(summary)}</div>
+        ${renderComingUp(summary)}
       </section>
       <section class="card">
         <div class="card-head"><h3>Recent activity</h3><a href="#transactions" class="btn btn-ghost btn-sm">View all</a></div>
@@ -174,6 +229,7 @@ function renderHealth(summary: DashboardData): string {
 /** The big picture: where things stand over about three months. */
 function renderBig(summary: DashboardData): string {
   const { overall } = summary;
+  const { debt } = summary.outlook;
   const earlier = overall.earlier_monthly_spending;
   const trend = earlier ? (overall.monthly_spending - earlier) / earlier : null;
   const largest = Math.max(...overall.categories.map((c) => c.amount), 0);
@@ -182,21 +238,19 @@ function renderBig(summary: DashboardData): string {
     <section class="stat-row">
       ${stat('wallet', 'Net worth', `<span class="${overall.net_worth < 0 ? 'negative' : ''}">${peso(overall.net_worth)}</span>`,
         `Cash and savings of ${peso(overall.money_kept)}, less ${peso(summary.active_debts_total)} of debt`)}
+      ${keptStat(summary)}
+      ${stat('wallet', 'Money would last', overall.months_covered === null ? '—' : `${overall.months_covered >= 12 ? '12+' : overall.months_covered.toFixed(1)} months`,
+        'At your usual spending, without income')}
       ${stat('activity', 'Income a month', peso(overall.monthly_income), 'On average')}
       ${stat('activity', 'Spending a month', peso(overall.monthly_spending),
         trend === null ? 'On average' : `${trend > 0 ? 'Up' : 'Down'} ${percent(Math.abs(trend))} on the months before`)}
-      ${stat('savings', 'Savings rate', overall.savings_rate === null ? '—' : percent(overall.savings_rate),
-        `Share of income not spent · ${peso(overall.monthly_saved)} a month put in savings`)}
-      ${stat('wallet', 'Money would last', overall.months_covered === null ? '—' : `${overall.months_covered >= 12 ? '12+' : overall.months_covered.toFixed(1)} months`,
-        'At your usual spending, without income')}
-      ${stat('debts', 'Debt payments', overall.debt_share === null ? '—' : percent(overall.debt_share), 'Share of monthly income')}
-      ${stat('debts', 'Total debt', peso(summary.active_debts_total), 'Active balances')}
-      ${stat('bills', 'Bills to pay', peso(summary.pending_bills_total), `${summary.pending_bills_count} pending, all payments left`)}
-      ${stat('savings', 'Savings progress', `${summary.savings_progress}%`, 'Across all goals')}
+      ${stat('debts', 'Total debt', peso(summary.active_debts_total),
+        summary.active_debts_total <= 0 ? 'Nothing owed'
+          : `${debt.months_left === null ? 'Minimum payments do not clear it' : `Clear by ${monthsAhead(debt.months_left)} at the minimums`}${debt.interest_a_month > 0 ? ` · ${peso(debt.interest_a_month)} interest a month` : ''}`)}
     </section>
     <div class="split">
       <section class="card">
-        <div class="card-head"><h3>Month by month</h3><span class="muted">6 months</span></div>
+        <div class="card-head"><h3>Month by month</h3><span class="muted">6 calendar months</span></div>
         <div class="chart-box"><canvas id="chart-big"></canvas></div>
       </section>
       <section class="card">
@@ -215,60 +269,47 @@ function renderBig(summary: DashboardData): string {
   `;
 }
 
-/** Debt payments due within a week, or past their day with nothing recorded. */
-function renderDueDebts(summary: DashboardData): string {
-  const today = todayString();
-  return summary.due_debts.map((debt) => {
-    const due = debtDueDate(debt.due_day, debt.paid_this_month, today);
-    const state = dueState(due, today);
-    if (!state) return '';
-    return `
-      <div class="row">
-        <span class="tile">${icon('debts', 16)}</span>
-        <div>
-          <div class="row-title">${escapeHtml(debt.name)}</div>
-          <div class="row-meta">
-            <span>Due ${formatDate(due)}</span>
-            <span class="badge badge-warning">${state === 'overdue' ? 'No payment recorded' : 'Due soon'}</span>
-          </div>
-        </div>
-        <span class="amount">${peso(debt.minimum_payment)}</span>
+/** Everything to pay before the next payday, then the bills after it. */
+function renderComingUp({ outlook, period, upcoming_bills: bills }: DashboardData): string {
+  const shown = new Set(outlook.due.items.filter((i) => i.source === 'bill').map((i) => i.ref_id));
+  const later = bills.filter((bill) => !shown.has(bill.id));
+  if (!outlook.due.items.length && !later.length) return '<div class="empty-state">Nothing due. You are all caught up.</div>';
+  const line = (tile: string, name: string, when: string, badge: string, amount: number) => `
+    <div class="row">
+      <span class="tile">${tile}</span>
+      <div>
+        <div class="row-title">${escapeHtml(name)}</div>
+        <div class="row-meta"><span>${when}</span>${badge}</div>
       </div>
-    `;
-  }).join('');
-}
-
-function renderUpcomingBills(summary: DashboardData): string {
-  const debts = renderDueDebts(summary);
-  if (!summary.upcoming_bills.length && !debts) return '<div class="empty-state">Nothing due. You are all caught up.</div>';
-  return debts + summary.upcoming_bills.map((bill) => {
-    const state = dueState(bill.due_date);
-    return `
-      <div class="row">
-        <span class="tile">${escapeHtml(bill.category_icon ?? '🧾')}</span>
-        <div>
-          <div class="row-title">${escapeHtml(bill.name)}</div>
-          <div class="row-meta">
-            <span>${bill.due_date ? `Due ${formatDate(bill.due_date)}` : 'No due date'}</span>
-            ${state === 'overdue' ? '<span class="badge badge-negative">Overdue</span>' : state === 'soon' ? '<span class="badge badge-warning">Due soon</span>' : ''}
-          </div>
-        </div>
-        <span class="amount">${peso(bill.amount)}</span>
-      </div>
-    `;
-  }).join('');
+      <span class="amount">${peso(amount)}</span>
+    </div>
+  `;
+  const due = outlook.due.items.map((item) => line(
+    icon(item.source === 'debt' ? 'debts' : 'bills', 16), item.name,
+    item.date ? `Due ${formatDate(item.date)}` : 'Any day this month',
+    item.overdue ? `<span class="badge badge-${item.source === 'debt' ? 'warning">No payment recorded' : 'negative">Overdue'}</span>`
+      : dueState(item.date) === 'soon' ? '<span class="badge badge-warning">Due soon</span>' : '',
+    item.amount,
+  )).join('');
+  const after = later.map((bill) => line(
+    escapeHtml(bill.category_icon ?? '🧾'), bill.name, bill.due_date ? `Due ${formatDate(bill.due_date)}` : 'No due date', '', bill.amount,
+  )).join('');
+  return `
+    ${due ? `<div class="day-heading">Before ${shortDate(period.next_payday)}</div><div class="rows">${due}</div>` : ''}
+    ${after ? `<div class="day-heading">Later</div><div class="rows">${after}</div>` : ''}
+  `;
 }
 
 function renderRecent(transactions: Transaction[] | undefined): string {
   if (!transactions?.length) return '<div class="empty-state">No transactions yet.</div>';
   return transactions.map((tx) => `
     <div class="row">
-      <span class="tile">${escapeHtml(tx.category_icon || '•')}</span>
+      <span class="tile">${escapeHtml(entryCategory(tx).icon)}</span>
       <div>
         <div class="row-title">${escapeHtml(tx.description ?? tx.category_name ?? 'Transaction')}</div>
-        <div class="row-meta"><span>${formatDate(tx.date, { month: 'short', day: 'numeric' })}</span><span>${escapeHtml(tx.category_name || 'Uncategorized')}</span></div>
+        <div class="row-meta"><span>${formatDate(tx.date, { month: 'short', day: 'numeric' })}</span><span>${escapeHtml(entryCategory(tx).name)}</span></div>
       </div>
-      <span class="amount ${tx.type === 'income' ? 'positive' : ''}">${tx.type === 'income' ? '+' : '−'}${peso(tx.amount)}</span>
+      ${entryAmount(tx)}
     </div>
   `).join('');
 }

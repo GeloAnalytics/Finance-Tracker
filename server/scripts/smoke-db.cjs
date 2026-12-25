@@ -341,6 +341,47 @@ async function categoriesAndSync() {
   await call('put', `/transactions/${part.id}`, { type: 'income' });
   assert.equal((await debtState()).current_balance, 1000, 'an entry turned into income pays nothing');
 
+  // Borrowed money: in the balance and a debt, never income.
+  const overview = () => call('get', '/dashboard/summary');
+  const cash = await call('post', '/transactions', { type: 'income', amount: 500, description: 'Cash' }, 201);
+  const beforeLoan = await overview();
+  const loan = await call('post', '/transactions',
+    { type: 'borrowed', amount: 2500, category_id: rest.category_id, description: 'Loan app', new_debt: true }, 201);
+  assert.equal(loan.category_id, null, 'borrowed money has no category');
+  const withLoan = await overview();
+  assert.equal(withLoan.total_balance, beforeLoan.total_balance + 2500);
+  assert.equal((await call('get', '/wallets')).total, withLoan.total_balance, 'wallets agree');
+  assert.deepEqual([withLoan.monthly_income, withLoan.monthly_expenses, withLoan.budget_income, withLoan.monthly_borrowed],
+    [beforeLoan.monthly_income, beforeLoan.monthly_expenses, beforeLoan.budget_income, 2500]);
+  assert.equal(withLoan.active_debts_total, beforeLoan.active_debts_total + 2500);
+  assert.equal(withLoan.overall.net_worth, beforeLoan.overall.net_worth, 'borrowing makes nobody richer');
+  const loanState = async () => {
+    const found = (await call('get', '/debts')).data.find(d => d.id === loan.debt_id);
+    return found && [found.name, Number(found.total_amount), Number(found.current_balance), found.is_active];
+  };
+  assert.deepEqual(await loanState(), ['Loan app', 2500, 2500, true]);
+  const more = await call('post', '/transactions', { type: 'borrowed', amount: 500, description: 'More', debt_id: loan.debt_id }, 201);
+  await call('post', `/debts/${loan.debt_id}/pay`, { amount: 1000 }, 201);
+  await call('put', `/transactions/${more.id}`, { amount: 700 });
+  assert.deepEqual(await loanState(), ['Loan app', 3200, 2200, true]);
+  const kept = await call('put', `/transactions/${more.id}`, { category_id: rest.category_id });
+  assert.equal(kept.category_id, null, 'and is not given one by an edit');
+  await call('delete', `/transactions/${more.id}`);
+  assert.deepEqual(await loanState(), ['Loan app', 2500, 1500, true]);
+  await call('post', `/debts/${loan.debt_id}/pay`, { amount: 1500 }, 201);
+  await call('put', `/transactions/${loan.id}`, { amount: 2000 });
+  assert.deepEqual(await loanState(), ['Loan app', 2000, 0, false], 'a repaid debt keeps its history');
+  await call('put', `/transactions/${loan.id}`, { type: 'income' });
+  assert.equal(await loanState(), undefined, 'with nothing borrowed there is no debt');
+  assert.equal((await overview()).monthly_borrowed, 0);
+  assert.equal((await call('get', '/transactions?type=borrowed')).total, 0);
+  for (const wrong of [{ type: 'expense', debt_id: debt.id }, { type: 'income', new_debt: true },
+    { type: 'borrowed', new_debt: true, debt_id: debt.id }]) {
+    await call('post', '/transactions', { amount: 5, ...wrong }, 400);
+  }
+  await call('post', '/transactions', { type: 'borrowed', amount: 5, debt_id: 99999999 }, 404);
+  await call('delete', `/transactions/${cash.id}`);
+
   // ── Savings ──────────────────────────────────────────────────────
   // Even with every savings category removed, a contribution counts as saved.
   for (const c of (await list()).filter(c => c.budget_group === 'savings')) await call('delete', `/categories/${c.id}`);
@@ -523,6 +564,9 @@ async function payPeriods() {
   assert.deepEqual((await view('2032-12-13')).period, { start: '2032-12-01', end: '2032-12-31', paydays: [] });
 
   for (const days of [[30, 30], [28, 30], [1, 2, 3], [0]]) await call('put', '/account/paydays', { days }, 400);
+  await call('put', '/account/paydays', { days: [15] });
+  assert.deepEqual((await view('2032-12-20')).period, { start: '2032-12-15', end: '2033-01-13', paydays: [15] },
+    'one day makes a month from then; 15 January is a Saturday');
   assert.deepEqual((await call('put', '/account/paydays', { days: [30, 15] })).days, [15, 30]);
 
   await spend(100, '2032-11-30');
@@ -551,6 +595,29 @@ async function payPeriods() {
   assert.equal(early.period.start, '2032-12-27');
   assert.equal(early.data[0].amount, 700, 'the limit set for this pay period stays in it');
 
+  // Two pay periods joined into one keep their limits, the later one counting.
+  const join = (date, joined, status = 200) => call('put', '/budgets/join', { date, joined }, status);
+  assert.equal((await view('2032-12-20')).join.joined, false);
+  await join('2032-12-20', true);
+  await join('2032-12-20', true);
+  let pair = await view('2033-01-05');
+  assert.deepEqual([pair.period.start, pair.period.end, pair.join.joined], ['2032-12-15', '2033-01-13', true]);
+  assert.deepEqual(pair.data.map(r => r.amount), [700]);
+  assert.equal((await view('2032-12-05')).join, null, 'the next one is already part of a pair');
+  await join('2032-12-05', true, 409);
+  await join('soon', true, 400);
+  const whole = await call('get', '/planner?date=2033-01-05');
+  assert.deepEqual([whole.month, whole.slot, whole.periods[1].end], ['2032-12', 2, '2033-01-13']);
+  // Income expected in the second half belongs to the pair, and to January once split.
+  const hoped = await call('post', '/planner/items', { month: '2033-01', name: 'Refund', amount: 300, pay_slot: 1 }, 201);
+  assert.deepEqual((await call('get', '/planner?date=2032-12-20')).items.map(i => [i.id, i.pay_slot]), [[hoped.id, 2]]);
+  assert.deepEqual((await call('get', '/account/export')).account.joined_paydays, ['2032-12-30']);
+  await join('2033-01-05', false);
+  pair = await view('2032-12-20');
+  assert.deepEqual([pair.period.end, pair.data[0].amount, pair.join.joined], ['2032-12-26', 500, false]);
+  assert.deepEqual((await call('get', '/planner?date=2033-01-05')).items.map(i => i.pay_slot), [1]);
+  await call('delete', `/planner/items/${hoped.id}`);
+
   // The Overview covers the pay period that today is in.
   const summary = () => call('get', '/dashboard/summary');
   const { period } = await summary();
@@ -563,10 +630,16 @@ async function payPeriods() {
   assert.equal(now.monthly_trend.find(t => t.start === period.start).income, 2500);
   assert.ok(now.monthly_trend.some(t => t.income === 9999 && t.start < period.start));
   // The pay period before today's is complete, so the big picture uses it.
-  assert.ok(now.current.days_left > 0 && now.overall.periods === 1 && now.overall.to < period.start);
+  assert.ok(now.outlook.days_left > 0 && now.overall.periods === 1 && now.overall.to < period.start);
   assert.equal(now.overall.monthly_income, 9999 * 2, 'one of two paydays is half a month');
 
   assert.deepEqual((await call('get', '/account/export')).account.pay_days, [15, 30]);
+  await join(today, true);
+  const longer = await summary();
+  assert.ok(longer.period.start === period.start && longer.period.end > period.end && longer.outlook.days_left > now.outlook.days_left);
+  assert.equal(longer.monthly_income, now.monthly_income);
+  await join(today, false);
+  assert.deepEqual((await summary()).period, now.period);
   assert.deepEqual((await call('put', '/account/paydays', { days: [] })).days, []);
   assert.equal((await view('2032-12-13')).period.start, '2032-12-01');
 }
@@ -691,6 +764,9 @@ async function moneyPlanning() {
   await call('post', `/savings/${goal.id}/contribute`, { amount: 3000 });
   await call('post', `/savings/${goal.id}/withdraw`, { amount: 3001 }, 400);
   assert.equal((await call('post', `/savings/${goal.id}/withdraw`, { amount: 1000 })).current_amount, 2000);
+  const planned = await call('get', `/planner?date=${today}`);
+  assert.equal(planned.periods[planned.slot - 1].received, (await call('get', '/dashboard/summary')).monthly_income,
+    'the plan and the Overview agree on income');
   now = await summary();
   assert.equal(now.total_balance, start.total_balance - 2000);
   assert.equal(now.total_saved, start.total_saved + 2000);
@@ -900,7 +976,8 @@ async function main() {
   assert.equal(after.monthly_trend.at(-1).saved, 10000);
   assert.equal(after.monthly_trend.at(-1).expenses, 1700);
   assert.equal(after.health_score, 100, JSON.stringify(after.health_factors));
-  assert.equal(after.current.left, 50000 - 1700 - 10000);
+  assert.deepEqual([after.outlook.due.total, after.outlook.left], [500, after.total_balance - 500],
+    'the bill due today is still to pay');
   assert.equal(after.overall.periods, 0, 'an estimate until a month is complete');
   assert.equal(after.month_trend.at(-1).expenses, 1700);
 
@@ -911,10 +988,15 @@ async function main() {
   const worse = await call('get', '/dashboard/summary');
   assert.deepEqual(worse.health_factors.map(f => f.points), [30, 10, 5, 25], JSON.stringify(worse.health_factors));
   assert.equal(worse.overall.net_worth, worse.overall.money_kept - worse.active_debts_total);
+  assert.deepEqual(worse.outlook.due.items.map(i => [i.name, i.amount, i.overdue]),
+    [['Late', 100, true], ['Power', 500, false], ['Loan', 10000, false]]);
+  assert.equal(worse.outlook.left, after.outlook.left - 10100);
+  assert.equal(worse.outlook.next.due, 10000, 'the loan comes round again next month');
 
   const context = await getFinancialContext(registration.body.user.id, today);
   assert.doesNotMatch(context, /Could not fetch/);
   assert.match(context, /set aside in savings and investments: ₱10,000/);
+  assert.match(context, /Still to pay before .*₱10,600 \(Late ₱100 .*overdue; Power ₱500 .*; Loan ₱10,000\)/);
 
   const home = await homeModules({ call, userId: registration.body.user.id, category, expenses });
 

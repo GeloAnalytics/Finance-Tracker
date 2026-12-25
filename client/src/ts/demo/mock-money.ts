@@ -16,7 +16,7 @@ export const openingTotal = () => demoWallets().reduce((sum, w) => sum + w.openi
 function walletBalance(id: number, opening: number): number {
   const spent = getDemoData().transactions
     .filter((t) => t.wallet_id === id)
-    .reduce((sum, t) => sum + (t.type === 'income' ? t.amount : -t.amount), 0);
+    .reduce((sum, t) => sum + (t.type === 'expense' ? -t.amount : t.amount), 0);
   const moved = demoTransfers().reduce(
     (sum, t) => sum + (t.to_wallet_id === id ? t.amount : 0) - (t.from_wallet_id === id ? t.amount : 0), 0);
   return cents(opening + spent + moved);
@@ -39,7 +39,7 @@ export const moneyMockApi = {
     await delay();
     const data: Wallet[] = demoWallets().map((w) => ({ ...w, balance: walletBalance(w.id, w.opening_balance) }));
     const total = cents(openingTotal()
-      + getDemoData().transactions.reduce((sum, t) => sum + (t.type === 'income' ? t.amount : -t.amount), 0));
+      + getDemoData().transactions.reduce((sum, t) => sum + (t.type === 'expense' ? -t.amount : t.amount), 0));
     const transfers = [...demoTransfers()].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).slice(0, 20);
     return { data, total, unassigned: cents(total - data.reduce((sum, w) => sum + w.balance, 0)), transfers };
   },

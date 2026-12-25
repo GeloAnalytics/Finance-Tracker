@@ -13,7 +13,7 @@ export interface DemoCategory {
 
 export interface DemoTransaction {
   id: number;
-  type: 'income' | 'expense';
+  type: 'income' | 'expense' | 'borrowed';
   amount: number;
   category_id: number | null;
   description: string | null;
@@ -72,6 +72,8 @@ export interface DemoData {
   savingsGoals: DemoSavingsGoal[];
   chatMessages: DemoChatMessage[];
   paydays?: number[];
+  /** Paydays that carry on the pay period before them. */
+  joinedPaydays?: string[];
   /** Added later than the rest, so an older saved demo may not have them. */
   wallets?: { id: number; name: string; icon: string; opening_balance: number }[];
   transfers?: { id: number; from_wallet_id: number | null; to_wallet_id: number | null; amount: number; date: string; note: string | null }[];

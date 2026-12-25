@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import { showToast } from '../main.js';
 import { escapeHtml } from '../utils/sanitize.js';
 import { addDays, todayString } from '../utils/date.js';
-import { openPaydayDialog, periodLabel } from '../utils/paydays.js';
+import { openPaydayDialog, periodLabel, periodUnit } from '../utils/paydays.js';
 import { icon } from '../icons.js';
 import { peso } from '../utils/format.js';
 import { categoryShortcut, openCategoryManager, wireCategoryShortcut } from '../utils/category-manager.js';
@@ -10,7 +10,7 @@ import { removeViewModals } from '../utils/view-modal.js';
 import { mountSetAside } from './set-aside.js';
 import { billsByCategory, mountPlanCards, periodOnShow, planCards } from './budget-plan.js';
 import type { Plan } from '../utils/planner.js';
-import type { Budget, BudgetAllocation, BudgetGroupKey, Category, PayPeriod } from '../types.js';
+import type { Budget, BudgetAllocation, BudgetGroupKey, BudgetsResponse, Category, PayPeriod } from '../types.js';
 
 const GROUP_META: Record<BudgetGroupKey, { label: string; color: string }> = {
   needs: { label: 'Needs', color: 'var(--color-group-needs)' },
@@ -30,10 +30,10 @@ export const renderBudget = async () => {
     <div class="page-header">
       <div>
         <h2 class="page-title">Budget</h2>
-        <p class="page-subtitle">What comes in, what is due and what you allow yourself, one pay period at a time.</p>
+        <p class="page-subtitle">What comes in, what is due and what you allow yourself, one period at a time.</p>
       </div>
       <div class="actions">
-        <button type="button" class="btn btn-secondary" id="btn-paydays">${icon('edit')}Paydays</button>
+        <button type="button" class="btn btn-secondary" id="btn-paydays">${icon('edit')}Budget period</button>
         <button type="button" class="btn btn-secondary" id="btn-categories">${icon('tags')}Categories</button>
         <button type="button" class="btn btn-secondary" id="btn-configure-allocation">${icon('sliders')}Allocations</button>
       </div>
@@ -45,7 +45,9 @@ export const renderBudget = async () => {
       <button type="button" class="icon-btn" id="btn-next-month" aria-label="Next period" title="Next">${icon('next')}</button>
       <span id="budget-when" class="badge badge-muted"></span>
       <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-this-period">Back to today</button>
+      <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-join"></button>
     </div>
+    <p class="form-hint hidden" id="join-hint"></p>
 
     ${planCards}
 
@@ -140,17 +142,33 @@ export const renderBudget = async () => {
   let period: PayPeriod | null = null;
   let plan: Plan | null = null;
   let loads = 0; // only the latest load is drawn
-  const byPay = () => !!period?.paydays.length;
+  const unit = () => periodUnit(period?.paydays ?? []);
   const showPeriod = (shown: PayPeriod) => {
     period = shown;
     const today = todayString();
     const set = (id: string, text: string) => { document.getElementById(id)!.textContent = text; };
     const current = shown.start <= today && today <= shown.end;
     set('budget-period', periodLabel(shown));
-    set('budget-when', current ? (byPay() ? 'This pay period' : 'This month') : shown.start > today ? 'Coming up' : 'Past');
+    set('budget-when', current ? `This ${unit()}` : shown.start > today ? 'Coming up' : 'Past');
     document.getElementById('btn-this-period')!.classList.toggle('hidden', current);
-    set('budget-limit-amount-label', byPay() ? 'Limit for each pay period (₱)' : 'Monthly limit (₱)');
-    set('budget-limit-rollover-label', `Carry what is left over into the next ${byPay() ? 'pay period' : 'month'}`);
+    set('budget-limit-amount-label', unit() === 'month' ? 'Monthly limit (₱)' : 'Limit for each pay period (₱)');
+    set('budget-limit-rollover-label', `Carry what is left over into the next ${unit()}`);
+  };
+
+  // Two pay periods can be made one when the pay has to last through both.
+  let join: BudgetsResponse['join'] = null;
+  const showJoin = (choice: BudgetsResponse['join']) => {
+    join = choice;
+    const button = document.getElementById('btn-join') as HTMLButtonElement;
+    const hint = document.getElementById('join-hint')!;
+    button.classList.toggle('hidden', !choice);
+    button.disabled = false;
+    hint.classList.toggle('hidden', !choice?.joined);
+    if (!choice || !period) return;
+    const next = periodLabel({ ...choice.next, paydays: period.paydays });
+    button.textContent = choice.joined ? 'Split into two' : `Join with ${next}`;
+    hint.textContent = choice.joined
+      ? `Joined with ${next}: all pay received here lasts to the end. If a category has a limit from each, the later one counts.` : '';
   };
 
   // ── Helpers ──────────────────────────────────────────────────────────────
@@ -203,13 +221,14 @@ export const renderBudget = async () => {
       currentBudgets = data.data ?? [];
       plan = next;
       showPeriod(data.period);
+      showJoin(data.join);
       const today = todayString();
       const current = data.period.start <= today && today <= data.period.end;
       cards.show(next, current && summary ? summary.free_to_spend : null);
       const bills = billsByCategory(next);
 
       if (currentBudgets.length === 0) {
-        list.innerHTML = `<div class="empty-state">No limits for this ${byPay() ? 'pay period' : 'month'} yet. “Fill from my records” sets them from what you have spent before.</div>`;
+        list.innerHTML = `<div class="empty-state">No limits for this ${unit()} yet. “Fill from my records” sets them from what you have spent before.</div>`;
         overEl.innerHTML = '';
         return;
       }
@@ -356,6 +375,18 @@ export const renderBudget = async () => {
   document.getElementById('btn-this-period')?.addEventListener('click', () => showDate(todayString()));
   document.getElementById('btn-paydays')?.addEventListener('click', () => {
     if (period) openPaydayDialog(period.paydays, () => void renderBudget());
+  });
+  document.getElementById('btn-join')?.addEventListener('click', async (e) => {
+    if (!join || !period) return;
+    (e.currentTarget as HTMLButtonElement).disabled = true;
+    const joined = !join.joined;
+    try {
+      await api.joinPeriods(period.start, joined);
+      showToast(joined ? 'Joined into one period' : 'Split into two pay periods', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Could not change the pay periods', 'error');
+    }
+    await loadBudgets();
   });
   const cards = mountPlanCards(showDate, loadBudgets);
 

@@ -3,6 +3,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as client from '../utils/planner.js';
 import * as server from '../../../../server/src/services/planner';
+import * as periods from '../utils/budget-math.js';
+import * as serverPeriods from '../../../../server/src/services/budget-math';
 import type { PlanBill, PlanInput, PlanItem, PlanTransaction } from '../utils/planner.js';
 import { todayString } from '../utils/date.js';
 
@@ -146,6 +148,32 @@ describe('what is coming in', () => {
     expect(january.periods.map((p) => [p.income, p.estimated])).toEqual([[16000, 16000], [15000, 15000]]);
   });
 
+  it('expects the second salary of a month that runs from the 15th', () => {
+    const monthly = {
+      paydays: [15], paidOn: ['2026-10-15', '2026-10-30', '2026-11-13'], month: '2026-11', date: '2026-11-13',
+      transactions: [salary('2026-10-15', 11000), salary('2026-10-30', 12000), salary('2026-11-13', 11500)],
+    };
+    const [november] = plan(input({ ...monthly, today: '2026-11-20' })).periods;
+    expect(november).toMatchObject({
+      start: '2026-11-13', end: '2026-12-14', received: 11500, salary: 11500, estimated: 12000, income: 23500,
+    });
+    const next = { ...monthly, month: '2026-12', date: '2026-12-15', today: '2026-11-20' };
+    expect(plan(input(next)).periods[0]).toMatchObject({ estimated: 23500 });
+    // Once its day has passed, it is no longer counted on.
+    expect(plan(input({ ...monthly, today: '2026-12-02' })).periods[0]).toMatchObject({ estimated: 0, income: 11500 });
+    // Recorded ahead, it is not expected twice.
+    const ahead = { ...monthly, today: '2026-11-20', transactions: [...monthly.transactions, salary('2026-11-30', 12500)] };
+    expect(plan(input(ahead)).periods[0]).toMatchObject({ received: 24000, estimated: 0 });
+  });
+
+  it('does not take borrowing more on a debt for a payment', () => {
+    const debts = [{ id: 7, name: 'Loan', current_balance: 9000, minimum_payment: 1000, due_date: 20, is_active: true }];
+    const borrowed = { ...tx('2026-12-02', 'income', 5000), type: 'borrowed' as const, debt_id: 7 };
+    const result = plan(input({ debts, transactions: [borrowed] }));
+    expect(result.lines[0]).toMatchObject({ name: 'Loan', status: 'due', amount: 1000 });
+    expect(result.periods[0].received).toBe(0);
+  });
+
   it('lets a salary line replace the estimate, and adds other income to it', () => {
     const other = plan(input({ ...paid, items: [item('Freelance', 5000, 1)] }));
     expect(other.periods[0]).toMatchObject({ income: 21000, estimated: 16000 });
@@ -164,6 +192,156 @@ describe('what is coming in', () => {
     expect(plan(input({ ...now, items: [item('Bonus', 5000, 1)] })).periods[0].income).toBe(21000);
     // A period that is over had what it had, whatever was expected.
     expect(plan(input({ ...now, today: '2027-02-01', items: [item('Bonus', 5000, 1)] })).periods[0].income).toBe(16700);
+  });
+});
+
+describe('two pay periods joined into one', () => {
+  const paydays = [15, 30];
+  const joined = ['2026-12-30'];
+  const paid = (extra: PlanTransaction[] = []) => {
+    const transactions = [salary('2026-11-13', 11000), salary('2026-11-30', 12000), ...extra];
+    return { paydays, joined, paidOn: transactions.map((t) => t.date), transactions, today: '2026-12-20' };
+  };
+  const december = { month: '2026-12', date: '2026-12-20' };
+
+  it('runs to the end of the second, and leaves the others alone', () => {
+    const at = (date: string, list = joined) => {
+      const found = periods.periodAt(date, paydays, [], list);
+      expect(found).toEqual(serverPeriods.periodAt(date, paydays, [], list));
+      return [found.start, found.end];
+    };
+    for (const day of ['2026-12-15', '2026-12-30', '2027-01-14']) expect(at(day)).toEqual(['2026-12-15', '2027-01-14']);
+    expect(at('2026-12-14')).toEqual(['2026-11-30', '2026-12-14']);
+    expect(at('2027-01-15')).toEqual(['2027-01-15', '2027-01-28']);
+    expect(at('2026-12-30', [])).toEqual(['2026-12-30', '2027-01-14']);
+    // Joins only mean something with two paydays.
+    expect(periods.periodAt('2026-12-30', [15], [], joined)).toEqual({ start: '2026-12-15', end: '2027-01-14' });
+  });
+
+  it('offers to join with the next, to split, or neither', () => {
+    const choice = (date: string, list = joined) => {
+      const found = periods.joinChoice(date, paydays, [], list);
+      expect(found).toEqual(serverPeriods.joinChoice(date, paydays, [], list));
+      return found;
+    };
+    const next = { start: '2026-12-30', end: '2027-01-14' };
+    expect(choice('2026-12-20', [])).toEqual({ joined: false, payday: '2026-12-30', next });
+    expect(choice('2027-01-05')).toEqual({ joined: true, payday: '2026-12-30', next });
+    expect(choice('2026-12-05'), 'the next is already part of a pair').toBeNull();
+    expect(choice('2027-01-20')).toMatchObject({ joined: false });
+    expect(periods.joinChoice('2026-12-20', [15], [], [])).toBeNull();
+  });
+
+  it('expects both salaries until they are in', () => {
+    const income = (extra: PlanTransaction[], today = '2026-12-20') => {
+      const [, both] = plan(input({ ...december, ...paid(extra), today })).periods;
+      return [both.received, both.estimated];
+    };
+    const first = salary('2026-12-15', 11500);
+    expect(plan(input({ ...december, ...paid(), today: '2026-12-10' })).periods[1]).toMatchObject({
+      start: '2026-12-15', end: '2027-01-14', estimated: 23000,
+    });
+    expect(income([first])).toEqual([11500, 11500]);
+    expect(income([first], '2027-01-05'), 'its day has passed').toEqual([11500, 0]);
+    expect(income([first, salary('2026-12-15', 11500)])).toEqual([23000, 0]);
+    expect(income([salary('2026-12-15', 23200)]), 'both in one entry').toEqual([23200, 0]);
+  });
+
+  it('goes back to one salary a payday afterwards', () => {
+    const together = paid([salary('2026-12-15', 11500), salary('2026-12-15', 12500)]);
+    const january = plan(input({ date: '2027-01-20', ...together }));
+    expect(january.slot).toBe(2);
+    expect(january.periods.map((p) => [p.start, p.income])).toEqual([['2026-12-15', 24000], ['2027-01-15', 11500]]);
+    const february = plan(input({ month: '2027-02', date: '2027-02-01', ...together }));
+    expect(february.periods.map((p) => p.estimated)).toEqual([12500, 11500]);
+    // One entry for both is not taken for a single payday's salary.
+    const lump = paid([salary('2026-12-15', 24000)]);
+    expect(plan(input({ month: '2027-02', date: '2027-02-01', ...lump })).periods.map((p) => p.estimated)).toEqual([12000, 11000]);
+  });
+
+  it('holds what falls due in both halves, each once', () => {
+    const data = {
+      ...paid(), debtCategory: null,
+      debts: [{ id: 7, name: 'Card', current_balance: 9000, minimum_payment: 1000, due_date: 5, is_active: true }],
+      bills: [
+        bill(1, 'Rent', 5000, '2026-12-20', { repeat_monthly: true, repeat_day: 20 }),
+        bill(2, 'Power', 700, '2027-01-08'),
+        bill(3, 'Old bill', 300, '2026-12-05'),
+      ],
+    };
+    const due = (extra: Partial<PlanInput>) => {
+      const found = plan(input({ ...data, ...extra }));
+      const { slot, periods: { length } } = found;
+      return found.lines.filter((l) => client.shareFor(l.amount, l.slot, slot, length) > 0).map((l) => [l.name, l.date]);
+    };
+    const both = [['Rent', '2026-12-20'], ['Card', '2027-01-05'], ['Power', '2027-01-08']];
+    expect(due(december)).toEqual(both);
+    // From the second half on, what December left unpaid comes out of it too.
+    expect(due({ ...december, today: '2027-01-03' })).toEqual([['Old bill', '2026-12-05'], ...both]);
+    expect(plan(input({ ...data, ...december, today: '2027-01-03' })).periods[1].bills).toBe(7000);
+    expect(due({ date: '2027-01-20' })).toEqual([['Rent', '2027-01-20']]);
+  });
+
+  it('keeps what was typed or left out for either half', () => {
+    const data = {
+      ...paid(), ...december,
+      bills: [bill(2, 'Power', 700, '2027-01-08')],
+      items: [
+        { ...item('Bonus', 500, 2), month: '2026-12' },
+        { ...item('Refund', 300, 1), month: '2027-01' },
+        { ...item('Room rent', 1000), month: '2027-01' },
+        { ...item('Later', 900, 2), month: '2027-01' },
+      ],
+      excluded: [{ source: 'bill' as const, ref_id: 2, month: '2027-01' }],
+    };
+    const both = plan(input(data));
+    expect(both).toMatchObject({ month: '2026-12', months: ['2026-12', '2027-01'], slot: 2 });
+    expect(both.items.map((i) => [i.name, i.amount, i.pay_slot, i.whole])).toEqual([
+      ['Bonus', 500, 2, undefined], ['Refund', 300, 2, undefined], ['Room rent', 500, 2, 1000],
+    ]);
+    expect(both.lines).toMatchObject([{ name: 'Power', excluded: true, month: '2027-01' }]);
+    expect(both.periods[1]).toMatchObject({ bills: 0, income: 23000 + 1300 });
+  });
+
+  it('can be both halves of one month', () => {
+    const data = {
+      ...paid(), joined: ['2027-01-15'], date: '2027-01-20',
+      items: [item('Refund', 300, 1), item('Bonus', 500, 2), item('Room rent', 1000)],
+      bills: [bill(1, 'Rent', 5000, '2027-01-20'), bill(2, 'Power', 700, '2027-01-08')],
+      limits: [{ category_id: 2, amount: 3000, date: '2026-12-30' }, { category_id: 2, amount: 4000, date: '2027-01-15' }],
+    };
+    const month = plan(input(data));
+    expect(month).toMatchObject({ month: '2027-01', months: ['2027-01'], slot: 1 });
+    expect(month.periods).toMatchObject([{ start: '2026-12-30', end: '2027-01-28', bills: 5700, everyday: 4000, income: 24800 }]);
+  });
+
+  it('always has a period to show, whichever are joined', () => {
+    for (const days of [[1, 16], [5, 20], [15, 30], [2, 17]]) {
+      for (let day = '2026-10-01'; day < '2027-02-01'; day = new Date(Date.parse(day) + 5 * 86_400_000).toISOString().slice(0, 10)) {
+        // Every other pair, in both ways they can fall.
+        for (const offset of [0, 1]) {
+          const list: string[] = [];
+          for (let i = periods.periodIndex('2026-08-20', days); list.length < 9; i++) {
+            if (i % 2 === offset) list.push(periods.scheduledPayday(i, days));
+          }
+          const month = client.monthOf(day, days, [], list);
+          const found = client.buildPlan(input({ paydays: days, joined: list, month, date: day }));
+          const shown = found.periods[found.slot - 1];
+          expect(shown.start <= day && day <= shown.end, `${days} ${offset} ${day}`).toBe(true);
+          expect({ start: shown.start, end: shown.end }).toEqual(periods.periodAt(day, days, [], list));
+        }
+      }
+    }
+  });
+
+  it('fills in limits for both halves', () => {
+    const data = input({
+      ...paid(), ...december,
+      transactions: [tx('2026-11-05', 'expense', 6000, 2)],
+    });
+    expect(client.usualLimits(data)).toEqual([{ category_id: 2, amount: 6000, date: '2026-12-15' }]);
+    expect(server.usualLimits(data)).toEqual(client.usualLimits(data));
+    expect(client.usualLimits({ ...data, joined: [] })[0].amount).toBe(3000);
   });
 });
 
@@ -266,6 +444,21 @@ describe('planning in demo mode', () => {
     expect((await mockApi.getPlan(date)).periods[0].income).toBe(47000);
     await mockApi.deletePlanItem(line.id);
     expect((await mockApi.getPlan(date)).items).toEqual([]);
+  });
+
+  it('joins two pay periods and splits them again', async () => {
+    const { mockApi } = await import('../demo/mock-api');
+    await mockApi.setPaydays([15, 30]);
+    const before = await mockApi.getBudgets();
+    expect(before.join).toMatchObject({ joined: false });
+    await mockApi.joinPeriods(before.period.start, true);
+    const after = await mockApi.getBudgets();
+    expect(after).toMatchObject({ period: { start: before.period.start, end: before.join!.next.end }, join: { joined: true } });
+    const [plan, { period, monthly_income, outlook }] = await Promise.all([mockApi.getPlan(), mockApi.getDashboard()]);
+    expect(plan.periods[plan.slot - 1]).toMatchObject({ start: period.start, end: period.end, received: monthly_income });
+    expect(outlook.days_left).toBeGreaterThan(14);
+    await mockApi.joinPeriods(after.period.start, false);
+    expect((await mockApi.getBudgets()).period).toEqual(before.period);
   });
 
   it('projects a monthly bill added in the demo', async () => {

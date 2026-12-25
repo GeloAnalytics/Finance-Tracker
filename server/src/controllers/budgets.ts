@@ -4,7 +4,7 @@ import { getToday } from '../utils/dates';
 import { userIdOf } from '../utils/user';
 import { ensureUserCategories } from '../services/categories';
 import { loadCategoryStates, loadSchedule, LIMIT_DATE } from '../services/reserved';
-import { periodAt, periodIndex, periodNumber, scheduledPayday } from '../services/budget-math';
+import { joinChoice, periodAt, periodIndex, periodNumber, scheduledPayday } from '../services/budget-math';
 
 export const ALLOWED_BUDGET_GROUPS = ['needs', 'wants', 'tithes', 'savings', 'debt_payments'] as const;
 
@@ -121,13 +121,13 @@ export async function updateAllocation(req: Request, res: Response) {
 /** The pay period around a date, today when none is given. */
 async function periodFor(req: Request, userId: number, date: unknown) {
   const schedule = await loadSchedule(userId);
-  const { paydays, paidOn } = schedule;
+  const { paydays, paidOn, joined } = schedule;
   const day = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date))
     ? date : getToday(req);
-  const index = periodIndex(day, paydays, paidOn);
+  const index = periodIndex(day, paydays, paidOn, joined);
   // Limits are filed under the scheduled payday: it stays inside the period
   // however early the pay turns out to arrive.
-  return { schedule, day, period: periodNumber(index, paydays, paidOn), filedOn: scheduledPayday(index, paydays) };
+  return { schedule, day, period: periodNumber(index, paydays, paidOn, joined), filedOn: scheduledPayday(index, paydays) };
 }
 
 // GET /api/budgets?date=  (any day in the wanted pay period)
@@ -181,6 +181,7 @@ export async function getBudgets(req: Request, res: Response) {
     res.json({
       data: rows,
       period: { ...period, paydays: schedule.paydays },
+      join: joinChoice(day, schedule.paydays, schedule.paidOn, schedule.joined),
       total_budget: totalBudget,
       allocations,
       groups: groupsSummary,
@@ -261,7 +262,7 @@ export async function copyBudgets(req: Request, res: Response) {
       [userId, period.start]
     );
     if (!latest.rows[0]?.date) return res.json({ copied: 0 });
-    const from = periodAt(latest.rows[0].date, schedule.paydays, schedule.paidOn);
+    const from = periodAt(latest.rows[0].date, schedule.paydays, schedule.paidOn, schedule.joined);
     const [year, month, startDay] = filedOn.split('-').map(Number);
 
     const result = await pool.query(
@@ -279,6 +280,29 @@ export async function copyBudgets(req: Request, res: Response) {
   } catch (err: any) {
     console.error('Error copying budgets:', err.message);
     res.status(500).json({ error: 'Failed to copy the limits' });
+  }
+}
+
+// PUT /api/budgets/join: join the pay period around `date` with the next one,
+// or split a joined one. Limits and entries stay as they are.
+export async function joinPeriods(req: Request, res: Response) {
+  try {
+    const userId = userIdOf(req);
+    const { date, joined } = req.body;
+    const { schedule, day } = await periodFor(req, userId, date);
+    const choice = joinChoice(day, schedule.paydays, schedule.paidOn, schedule.joined);
+    if (!choice) return res.status(409).json({ error: 'This period cannot be joined with the next one' });
+    if (choice.joined !== joined) {
+      await pool.query(
+        `UPDATE users SET joined_paydays = ${joined ? 'array_append(array_remove(joined_paydays, $2::date), $2::date)' : 'array_remove(joined_paydays, $2::date)'},
+                updated_at = NOW() WHERE id = $1`,
+        [userId, choice.payday]
+      );
+    }
+    res.json({ joined });
+  } catch (err: any) {
+    console.error('Error joining pay periods:', err.message);
+    res.status(500).json({ error: 'Could not change the pay periods' });
   }
 }
 

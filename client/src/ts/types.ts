@@ -1,6 +1,7 @@
 // OneHarbor — Shared TypeScript Interfaces (Client)
 
 import type { Insights } from './utils/insights.js';
+import type { Outlook } from './utils/outlook.js';
 
 export interface Category {
   id: number;
@@ -12,16 +13,19 @@ export interface Category {
   use_count?: number;
 }
 
+/** Borrowed money raises the balance but is not income. */
+export type EntryType = 'income' | 'expense' | 'borrowed';
+
 export interface Transaction {
   id: number;
-  type: 'income' | 'expense';
+  type: EntryType;
   amount: number;
   category_id: number | null;
   category_name?: string;
   category_icon?: string;
   description: string | null;
   date: string;
-  /** Set when this entry paid a debt, a savings goal, or a bill. */
+  /** Set when this entry paid a debt, a savings goal, or a bill, or added to a debt. */
   debt_id?: number | null;
   savings_goal_id?: number | null;
   reserve_id?: number | null;
@@ -95,6 +99,8 @@ export interface DashboardData {
   total_expenses: number;
   total_saved: number;
   monthly_income: number;
+  /** Borrowed this period; in the balance, not in the income. */
+  monthly_borrowed: number;
   /** Income received during the trailing 30 days; appropriate for funding the next budget period. */
   budget_income: number;
   monthly_expenses: number;
@@ -102,6 +108,8 @@ export interface DashboardData {
   /** Still in the balance but already spoken for. */
   reserved: { budgets: number; bills: number; set_aside: number; total: number };
   free_to_spend: number;
+  /** What has to be paid before the next payday, and what the next pay leaves. */
+  outlook: Outlook;
   due_debts: { id: number; name: string; due_day: number; minimum_payment: number; paid_this_month: boolean }[];
   pending_bills_total: number;
   pending_bills_count: number;
@@ -165,6 +173,8 @@ export interface BudgetGroupSummary {
 export interface BudgetsResponse {
   data: Budget[];
   period: PayPeriod;
+  /** Whether the period is, or can be, joined with the next; null when it cannot. */
+  join: { joined: boolean; next: { start: string; end: string } } | null;
   total_budget: number;
   allocations: BudgetAllocation[];
   groups: Record<string, BudgetGroupSummary>;
@@ -237,15 +247,18 @@ export interface PayoffPlan {
 // ── Create/update DTOs ──────────────────────────────────────────────────────
 
 export interface CreateTransactionDTO {
-  type: 'income' | 'expense';
+  type: EntryType;
   amount: number;
   category_id: number | null;
   description?: string;
   date?: string;
   wallet_id?: number | null;
+  /** Borrowed money only: the debt it adds to, or a new one to list. */
+  debt_id?: number;
+  new_debt?: boolean;
 }
 
-export type UpdateTransactionDTO = Partial<CreateTransactionDTO>;
+export type UpdateTransactionDTO = Partial<Omit<CreateTransactionDTO, 'debt_id' | 'new_debt'>>;
 
 export interface CreateDebtDTO {
   name: string;

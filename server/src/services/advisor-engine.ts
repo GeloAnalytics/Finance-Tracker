@@ -2,7 +2,8 @@ import pool from '../db/connection';
 import { GoogleGenAI } from '@google/genai';
 import { getToday } from '../utils/dates';
 import { loadCategoryStates, loadSchedule, PaySchedule } from './reserved';
-import { periodAt, Period } from './budget-math';
+import { joinChoice, periodAt, Period } from './budget-math';
+import { loadOverview } from './overview';
 
 // Tried in this order. The lighter model goes first as it is less likely to be overloaded.
 const DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash'];
@@ -38,22 +39,30 @@ async function generateWithFallback(
 }
 
 export async function getFinancialContext(userId: number, today: string): Promise<string> {
-  const paySchedule = await loadSchedule(userId).catch((): PaySchedule => ({ paydays: [], paidOn: [] }));
-  const { paydays } = paySchedule;
-  const period = periodAt(today, paydays, paySchedule.paidOn);
-  const [finances, debts, savings, budget] = await Promise.all([
+  const paySchedule = await loadSchedule(userId).catch((): PaySchedule => ({ paydays: [], paidOn: [], joined: [] }));
+  const { paydays, paidOn, joined } = paySchedule;
+  const period = periodAt(today, paydays, paidOn, joined);
+  const together = joinChoice(today, paydays, paidOn, joined)?.joined
+    ? ' The user joined this pay period with the one after it, so everything received in it has to last through both.' : '';
+  const [position, finances, debts, savings, budget] = await Promise.all([
+    describePosition(userId, today),
     analyzeUserFinances(userId, period),
     analyzeUserDebts(userId),
     analyzeUserSavings(userId),
     analyzeUserBudget(userId, paySchedule, today)
   ]);
-  const schedule = paydays.length
-    ? `The user is paid on day ${paydays.join(' and ')} of each month and budgets each pay on its own. "This period" runs from one payday to the next, so judge spending against the pay that started it, not against the calendar month.`
+  const schedule = paydays.length === 1
+    ? `The user budgets by the month, each starting on day ${paydays[0]}. Every salary received in it is meant to last until it ends, so judge "this period" as a whole month and not by payday or calendar month.`
+    : paydays.length
+    ? `The user is paid on day ${paydays.join(' and ')} of each month and budgets each pay on its own. "This period" runs from one payday to the next, so judge spending against the pay that started it, not against the calendar month.${together}`
     : 'Figures "this period" cover the calendar month.';
 
   return `
 --- USER FINANCIAL CONTEXT ---
 Today is ${today}. This period is ${period.start} to ${period.end}. ${schedule}
+
+WHERE THINGS STAND (the same figures the user sees on the Overview page):
+${position}
 
 FINANCES:
 ${finances}
@@ -141,6 +150,37 @@ When answering the user's question, reference their actual data if it's relevant
   }
 }
 
+/** What is in hand, what is due, and how the last few months went. */
+async function describePosition(userId: number, today: string): Promise<string> {
+  try {
+    const { total_balance, reserved, outlook, overall, current, period } = await loadOverview(userId, today);
+    const pesos = (n: number) => `₱${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+    const { due, next, debt } = outlook;
+    const lines = [
+      `Balance today ${pesos(outlook.balance_today)}, of which ${pesos(reserved.set_aside)} is set aside by hand.${
+        outlook.balance_today === total_balance ? '' : ` With entries the user has already recorded under later dates it is ${pesos(total_balance)}.`}`,
+      due.items.length
+        ? `Still to pay before ${period.next_payday}: ${pesos(due.total)} (${due.items
+          .map((i) => `${i.name} ${pesos(i.amount)}${i.date ? ` due ${i.date}` : ''}${i.overdue ? ', overdue' : ''}`).join('; ')}).`
+        : `Nothing left to pay before ${period.next_payday}.`,
+      outlook.left < 0
+        ? `That leaves them ${pesos(-outlook.left)} short.`
+        : `That leaves ${pesos(outlook.left)}, or ${pesos(outlook.per_day)} a day for ${outlook.days_left} days. Usual everyday spending is ${pesos(overall.everyday_a_day)} a day.`,
+    ];
+    if (outlook.still_expected > 0) lines.push(`${pesos(outlook.still_expected)} of income is expected this period but not recorded yet; it is not counted above.`);
+    lines.push(next.income > 0
+      ? `The next period, from ${period.next_payday}, expects ${pesos(next.income)} with ${pesos(next.due)} due in it and ${pesos(next.recorded)} already recorded as spent or saved from it.`
+      : `No income is known for the next period, from ${period.next_payday}; ${pesos(next.due)} falls due in it.`);
+    lines.push(`Monthly averages: income ${pesos(overall.monthly_income)}, spending ${pesos(overall.monthly_spending)}${overall.periods ? '' : ' (an early estimate)'}.`);
+    lines.push(`Net worth ${pesos(overall.net_worth)}.${overall.months_covered === null ? '' : ` Money kept covers ${overall.months_covered.toFixed(1)} months of spending.`}`);
+    if (debt.interest_a_month > 0) lines.push(`Debt interest is about ${pesos(debt.interest_a_month)} a month.`);
+    if (current.over_limit.length) lines.push(`Over their limit: ${current.over_limit.map((c) => `${c.name} by ${pesos(c.amount)}`).join(', ')}.`);
+    return lines.join('\n');
+  } catch {
+    return 'Could not fetch the overall position.';
+  }
+}
+
 async function analyzeUserFinances(userId: number, period: Period): Promise<string> {
   try {
     const monthly = await pool.query(`
@@ -151,19 +191,20 @@ async function analyzeUserFinances(userId: number, period: Period): Promise<stri
       GROUP BY 1
     `, [period.start, period.end, userId]);
 
-    let income = 0, expenses = 0, saved = 0;
+    let income = 0, expenses = 0, saved = 0, borrowed = 0;
     monthly.rows.forEach((r: any) => {
       if (r.kind === 'income') income = parseFloat(r.total);
       if (r.kind === 'expense') expenses = parseFloat(r.total);
       if (r.kind === 'saved') saved = parseFloat(r.total);
+      if (r.kind === 'borrowed') borrowed = parseFloat(r.total);
     });
 
-    if (income === 0 && expenses === 0 && saved === 0) {
+    if (income === 0 && expenses === 0 && saved === 0 && borrowed === 0) {
       return `No transactions recorded yet this period.`;
     }
 
     const savingsRate = income > 0 ? ((income - expenses) / income * 100) : 0;
-    return `This period's income: ₱${income.toLocaleString()}, expenses: ₱${expenses.toLocaleString()}, set aside in savings and investments: ₱${saved.toLocaleString()} (not counted as spending), not spent: ₱${(income - expenses).toLocaleString()} (${savingsRate.toFixed(1)}% savings rate).\n`;
+    return `This period's income: ₱${income.toLocaleString()}, expenses: ₱${expenses.toLocaleString()}, set aside in savings and investments: ₱${saved.toLocaleString()} (not counted as spending), not spent: ₱${(income - expenses).toLocaleString()} (${savingsRate.toFixed(1)}% savings rate).${borrowed > 0 ? ` Borrowed: ₱${borrowed.toLocaleString()} (to be paid back, not counted as income).` : ''}\n`;
   } catch {
     return `Could not fetch finance data.`;
   }

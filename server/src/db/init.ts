@@ -52,7 +52,7 @@ export async function initializeDatabase(): Promise<void> {
       CREATE TABLE IF NOT EXISTS transactions (
           id SERIAL PRIMARY KEY,
           user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-          type VARCHAR(10) NOT NULL CHECK (type IN ('income', 'expense')),
+          type VARCHAR(10) NOT NULL CHECK (type IN ('income', 'expense', 'borrowed')),
           amount DECIMAL(12,2) NOT NULL CHECK (amount > 0),
           category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
           description TEXT,
@@ -361,9 +361,11 @@ export async function initializeDatabase(): Promise<void> {
       ALTER TABLE bills_and_items ADD COLUMN IF NOT EXISTS repeat_left SMALLINT CHECK (repeat_left > 0);
     `);
 
-    // Pay periods (mirrors migrations/1786181568324).
+    // Pay periods (mirrors migrations/1786181568324 and 1786181568327).
     await client.query(`
       ALTER TABLE users ADD COLUMN IF NOT EXISTS pay_days SMALLINT[];
+      -- Paydays that carry on the pay period before them instead of starting one.
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS joined_paydays DATE[] NOT NULL DEFAULT '{}';
       -- The day of its month that a limit's pay period began, 1 for calendar months.
       ALTER TABLE budgets ADD COLUMN IF NOT EXISTS start_day SMALLINT NOT NULL DEFAULT 1 CHECK (start_day BETWEEN 1 AND 31);
       -- Two pay periods can begin in one month, so the day is part of what is unique.
@@ -423,6 +425,21 @@ export async function initializeDatabase(): Promise<void> {
           ref_id INTEGER NOT NULL,
           PRIMARY KEY (user_id, month, source, ref_id)
       );
+    `);
+
+    // Borrowed money as its own type (mirrors migrations/1786181568326).
+    await client.query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'transactions'::regclass AND pg_get_constraintdef(oid) LIKE '%borrowed%'
+        ) THEN
+          ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_type_check;
+          ALTER TABLE transactions ADD CONSTRAINT transactions_type_check
+            CHECK (type IN ('income', 'expense', 'borrowed'));
+        END IF;
+      END $$;
     `);
 
     // Optional deployment bootstrap for the developer/support account. The

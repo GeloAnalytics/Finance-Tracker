@@ -66,6 +66,8 @@ const liveApi = {
     request<{ copied: number }>('/budgets/copy', { method: 'POST', body: JSON.stringify({ date }) }),
   setPaydays: (days: number[]) =>
     request<{ days: number[] }>('/account/paydays', { method: 'PUT', body: JSON.stringify({ days }) }),
+  joinPeriods: (date: string, joined: boolean) =>
+    request<{ joined: boolean }>('/budgets/join', { method: 'PUT', body: JSON.stringify({ date, joined }) }),
   deleteBudget: (id: number) => request<{ message: string; id: number }>(`/budgets/${id}`, { method: 'DELETE' }),
   suggestBudgets: (income: number) => request<BudgetSuggestion>(`/budgets/suggest?income=${income}`),
 

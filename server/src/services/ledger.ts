@@ -3,7 +3,7 @@
 import { PoolClient } from 'pg';
 
 export interface PaymentLink {
-  type: 'income' | 'expense';
+  type: 'income' | 'expense' | 'borrowed';
   amount: number;
   debt_id?: number | null;
   savings_goal_id?: number | null;
@@ -12,20 +12,36 @@ export interface PaymentLink {
 
 /**
  * How much a transaction counts towards what it is linked to. Income linked to
- * a savings goal is a withdrawal, so it counts against the goal.
+ * a savings goal is a withdrawal, so it counts against the goal; money borrowed
+ * adds to its debt.
  */
 export function paymentEffect(tx: PaymentLink): number {
   const amount = Number(tx.amount);
   if (tx.savings_goal_id) return tx.type === 'expense' ? amount : -amount;
-  return tx.type === 'expense' ? amount : 0;
+  return tx.type === 'expense' ? amount : tx.type === 'borrowed' ? -amount : 0;
 }
 
 /** The effect of a linked payment changed by `delta` pesos; apply that change. */
 export async function applyPaymentChange(
-  client: PoolClient, userId: number, link: Omit<PaymentLink, 'type' | 'amount'>, delta: number,
+  client: PoolClient, userId: number, link: Omit<PaymentLink, 'amount'>, delta: number,
 ): Promise<void> {
   if (!delta) return;
-  if (link.debt_id) {
+  if (link.debt_id && link.type === 'borrowed') {
+    // More or less was borrowed, so what the debt started at moves as well.
+    // Taking back all that was ever borrowed leaves no debt to list.
+    await client.query(
+      `DELETE FROM debts WHERE id = $2 AND user_id = $3
+         AND total_amount - $1::numeric <= 0 AND current_balance - $1::numeric <= 0`,
+      [delta, link.debt_id, userId]
+    );
+    await client.query(
+      `UPDATE debts SET current_balance = GREATEST(current_balance - $1::numeric, 0),
+         total_amount = GREATEST(total_amount - $1::numeric, current_balance - $1::numeric, 0.01),
+         is_active = (current_balance - $1::numeric > 0), updated_at = NOW()
+       WHERE id = $2 AND user_id = $3`,
+      [delta, link.debt_id, userId]
+    );
+  } else if (link.debt_id) {
     await client.query(
       `UPDATE debts SET current_balance = GREATEST(current_balance - $1::numeric, 0),
          total_amount = GREATEST(total_amount, current_balance - $1::numeric),

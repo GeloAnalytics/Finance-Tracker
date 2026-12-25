@@ -1,12 +1,12 @@
 // Demo mode's copy of server/src/services/insights.ts; insights.test.ts runs
 // both on the same input.
-import { categoryStates, periodIndex, periodStart, LimitRow } from './budget-math.js';
+import { categoryStates, periodIndex, periodStart, EARLY_DAYS, LimitRow } from './budget-math.js';
 import { calculateHealth, HealthResult } from './health.js';
 
 /** Transactions, one row each or summed by day and category. */
 export interface MoneyRow {
   date: string;
-  type: 'income' | 'expense';
+  type: 'income' | 'expense' | 'borrowed';
   amount: number;
   category_id: number | null;
   name: string | null;
@@ -14,19 +14,21 @@ export interface MoneyRow {
   budget_group: string | null;
   /** Paid from money set aside by hand, so no limit is used. */
   from_reserve: boolean;
+  /** Paid a recorded bill or debt, so not everyday spending. */
+  committed: boolean;
 }
 
 export interface InsightInput {
   today: string;
   paydays: number[];
   paidOn: string[];
+  /** Paydays that carry on the period before them instead of starting one. */
+  joined?: string[];
   rows: MoneyRow[];
   /** Every budget limit, oldest first, with the day it was set for. */
   limits: { category_id: number; amount: number; rollover: boolean; date: string }[];
-  balance: number;
-  setAside: number;
-  /** Unpaid bills: every one with its date, whether due yet or not. */
-  bills: { amount: number; due_date: string | null }[];
+  /** Due dates of the unpaid bills. */
+  bills: { due_date: string | null }[];
   debtPayments: number;
   totalDebt: number;
   /** Cash and savings together. */
@@ -41,19 +43,10 @@ export interface CategoryAmount {
 
 export interface Insights {
   current: {
-    /** Days in the period, today's number in it, and days until the next one. */
-    days: number;
-    day: number;
-    days_left: number;
-    /** This period's income less what was spent and set aside. */
-    left: number;
-    /** Money not set aside or owed today, spread over the days left. */
-    per_day: number;
-    /** Unpaid bills falling due after today and before the next period. */
-    bills_before_next: number;
     /** Spending by this day of the last period; null without a full one. */
     previous_spending: number | null;
-    limits: { total: number; spent: number } | null;
+    /** Spending limits that were passed, furthest over first. */
+    over_limit: (CategoryAmount & { limit: number })[];
     categories: (CategoryAmount & { previous: number | null })[];
   };
   overall: {
@@ -64,7 +57,10 @@ export interface Insights {
     monthly_income: number;
     monthly_spending: number;
     monthly_saved: number;
+    monthly_borrowed: number;
     savings_rate: number | null;
+    /** Usual spending a day besides recorded bills and debt payments. */
+    everyday_a_day: number;
     net_worth: number;
     money_kept: number;
     months_covered: number | null;
@@ -83,15 +79,19 @@ const DAY = 86_400_000;
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
 const addDay = (date: string, days: number) => new Date(Date.parse(date) + days * DAY).toISOString().slice(0, 10);
 
-/** Money under a savings category is set aside, or coming back; not spent or earned. */
+/**
+ * Money under a savings category is set aside, or coming back; not spent or
+ * earned. Borrowed money has to be paid back, so it is not earned either.
+ */
 function totals(rows: MoneyRow[]) {
-  let income = 0, spending = 0, saved = 0;
+  let income = 0, spending = 0, saved = 0, borrowed = 0;
   for (const row of rows) {
     if (row.budget_group === 'savings') saved += row.type === 'expense' ? row.amount : -row.amount;
     else if (row.type === 'income') income += row.amount;
+    else if (row.type === 'borrowed') borrowed += row.amount;
     else spending += row.amount;
   }
-  return { income: round(income), spending: round(spending), saved: round(saved) };
+  return { income: round(income), spending: round(spending), saved: round(saved), borrowed: round(borrowed) };
 }
 
 /** Spending per category, largest first. */
@@ -108,16 +108,17 @@ function byCategory(rows: MoneyRow[]): (CategoryAmount & { id: number })[] {
 }
 
 export function buildInsights(input: InsightInput): Insights {
-  const { today, paydays, paidOn, rows } = input;
-  const startOf = (index: number) => periodStart(index, paydays, paidOn);
-  const indexOf = (date: string) => periodIndex(date, paydays, paidOn);
+  const { today, paydays, paidOn, rows, joined = [] } = input;
+  const startOf = (index: number) => periodStart(index, paydays, paidOn, joined);
+  const indexOf = (date: string) => periodIndex(date, paydays, paidOn, joined);
+  // The second half of a joined pair, which holds no days of its own.
+  const empty = (index: number) => startOf(index) === startOf(index + 1);
   const between = (from: string, until: string) => rows.filter((r) => r.date >= from && r.date < until);
 
   const index = indexOf(today);
   const start = startOf(index);
   const next = startOf(index + 1);
   const day = daysBetween(start, today) + 1;
-  const daysLeft = daysBetween(today, next);
   const firstRecord = rows.reduce((first, r) => (r.date < first ? r.date : first), today);
 
   // Limits and their spending, numbered by period.
@@ -128,34 +129,28 @@ export function buildInsights(input: InsightInput): Insights {
 
   // ── The current period ──────────────────────────────────────────
   const here = between(start, next);
-  const now = totals(here);
   // Only compare with a previous period that the records cover from its start.
-  const previousStart = startOf(index - 1);
-  const covered = firstRecord <= previousStart;
+  const previousIndex = empty(index - 1) ? index - 2 : index - 1;
+  const previousStart = startOf(previousIndex);
+  // A joined period runs twice as long, so it is only compared with another.
+  const alike = empty(index + 1) === empty(previousIndex + 1);
+  const covered = alike && firstRecord <= previousStart;
   const samePoint = addDay(previousStart, day);
   const before = covered ? between(previousStart, samePoint < start ? samePoint : start) : [];
   const beforeByCategory = new Map(byCategory(before).map((c) => [c.id, c.amount]));
   const states = categoryStates(limits, spentRows, index);
 
-  const billsDue = input.bills.filter((b) => b.due_date && b.due_date <= today).reduce((s, b) => s + b.amount, 0);
-  const billsBeforeNext = input.bills
-    .filter((b) => b.due_date && b.due_date > today && b.due_date < next)
-    .reduce((s, b) => s + b.amount, 0);
+  // Going past a limit on savings or debt payments is not a problem.
+  const overLimit = states.flatMap((state) => {
+    const limit = round(state.amount + state.carried);
+    const row = rows.find((r) => r.category_id === state.category_id);
+    if (!row || state.spent <= limit + 0.005 || ['savings', 'debt_payments'].includes(row.budget_group ?? '')) return [];
+    return [{ name: row.name ?? 'Category', icon: row.icon ?? '', amount: round(state.spent - limit), limit }];
+  }).sort((a, b) => b.amount - a.amount);
 
   const current: Insights['current'] = {
-    days: daysBetween(start, next),
-    day,
-    days_left: daysLeft,
-    left: round(now.income - now.spending - now.saved),
-    per_day: Math.floor((Math.max(input.balance - input.setAside - billsDue, 0) / daysLeft) * 100) / 100,
-    bills_before_next: round(billsBeforeNext),
     previous_spending: covered ? totals(before).spending : null,
-    limits: states.length
-      ? {
-        total: round(states.reduce((s, c) => s + c.amount + c.carried, 0)),
-        spent: round(states.reduce((s, c) => s + c.spent, 0)),
-      }
-      : null,
+    over_limit: overLimit,
     categories: byCategory(here).slice(0, 10).map(({ id, ...c }) => ({
       ...c, previous: covered ? beforeByCategory.get(id) ?? 0 : null,
     })),
@@ -165,10 +160,18 @@ export function buildInsights(input: InsightInput): Insights {
   const perMonth = paydays.length || 1;
   const span = 3 * perMonth;
   const complete: number[] = [];
-  for (let i = Math.max(index - span, indexOf(firstRecord)); i < index; i++) {
+  const firstIndex = indexOf(firstRecord);
+  const partial = firstRecord > addDay(startOf(firstIndex), EARLY_DAYS);
+  for (let i = Math.max(index - span, firstIndex); i < index; i++) {
     // Records usually begin part-way through a period, without the pay that
     // funded it, so leading periods with no income are left out.
     if (complete.length || totals(between(startOf(i), startOf(i + 1))).income > 0) complete.push(i);
+  }
+  // Records that began well into the first period do not make it a whole one, so
+  // it only counts until there is another to go by.
+  if (partial && complete[0] === firstIndex) {
+    const whole = complete.findIndex((i) => i !== firstIndex && !empty(i));
+    if (whole > 0) complete.splice(0, whole);
   }
   const window = complete.length ? complete : [index];
   const from = startOf(window[0]);
@@ -178,9 +181,12 @@ export function buildInsights(input: InsightInput): Insights {
   const all = totals(stretch);
   const monthlyIncome = round(all.income / months);
   const monthlySpending = round(all.spending / months);
+  // With no complete period yet, only the days so far count.
+  const stretchDays = complete.length ? daysBetween(from, until) : day;
+  const everyday = totals(stretch.filter((r) => !r.committed && r.budget_group !== 'debt_payments')).spending;
 
   const earlier: number[] = [];
-  for (let i = Math.max(window[0] - span, indexOf(firstRecord)); i < window[0] && complete.length; i++) {
+  for (let i = Math.max(window[0] - span, partial ? firstIndex + 1 : firstIndex); i < window[0] && complete.length; i++) {
     if (earlier.length || totals(between(startOf(i), startOf(i + 1))).income > 0) earlier.push(i);
   }
   const earlierSpending = earlier.length
@@ -188,7 +194,7 @@ export function buildInsights(input: InsightInput): Insights {
     : null;
 
   let limitsTotal = 0, limitsKept = 0;
-  for (const i of window) {
+  for (const i of window.filter((n) => !empty(n))) {
     for (const state of categoryStates(limits, spentRows, i)) {
       limitsTotal++;
       if (state.spent <= state.amount + state.carried + 0.005) limitsKept++;
@@ -226,7 +232,9 @@ export function buildInsights(input: InsightInput): Insights {
       monthly_income: monthlyIncome,
       monthly_spending: monthlySpending,
       monthly_saved: round(all.saved / months),
+      monthly_borrowed: round(all.borrowed / months),
       savings_rate: all.income > 0 ? (all.income - all.spending) / all.income : null,
+      everyday_a_day: round(everyday / stretchDays),
       net_worth: round(input.moneyKept - input.totalDebt),
       money_kept: round(input.moneyKept),
       months_covered: monthlySpending > 0 ? Math.max(input.moneyKept, 0) / monthlySpending : null,
