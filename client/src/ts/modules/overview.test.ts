@@ -20,8 +20,9 @@ const summary = ({ outlook, overall, current, ...money }: Changes = {}): Dashboa
   recent_transactions: [], active_debts_total: 0, savings_progress: 0,
   outlook: {
     balance_today: 6000, dated_ahead: null, days_left: 5, due: { total: 0, items: [] }, left: 6000, per_day: 1200, still_expected: 0,
-    next: { income: 16000, due: 9000, recorded: 0, left: 7000 },
-    debt: { interest_a_month: 0, months_left: 0, costliest: null }, ...outlook,
+    next: { income: 16000, due: 9000, recorded: 0, kept: 0, left: 7000 },
+    debt: { interest_a_month: 0, months_left: 0, costliest: null }, kept: [],
+    stages: [{ from: '2026-12-25', to: '2026-12-29', days: 5, left: outlook?.left ?? 6000, per_day: outlook?.per_day ?? 1200 }], ...outlook,
   },
   overall: {
     periods: 6, from: '2026-09-15', to: '2026-12-14', monthly_income: 31000, monthly_spending: 24800, monthly_saved: 0, monthly_borrowed: 0,
@@ -35,6 +36,13 @@ const summary = ({ outlook, overall, current, ...money }: Changes = {}): Dashboa
 const titles = (changes?: Changes) => needsAttention(summary(changes)).map((item) => item.title);
 const item = (name: string, amount: number, overdue = false, source: 'bill' | 'debt' = 'bill') =>
   ({ source, ref_id: 1, name, date: '2026-12-28', amount, overdue });
+
+// Dates far from today, so the tests do not depend on the day they run.
+const kept = (from: string) => [{ name: 'Jan <money>', amount: 4500, from }];
+const split = (first: number) => [
+  { from: '2098-12-25', to: '2098-12-31', days: 7, left: first, per_day: 200 },
+  { from: '2099-01-01', to: '2099-01-14', days: 14, left: 4500, per_day: 321.42 },
+];
 
 describe('what needs attention', () => {
   it('is nothing when bills are covered', () => {
@@ -78,6 +86,17 @@ describe('what needs attention', () => {
     expect(first.href).toBe('#debts');
   });
 
+  it('says when money runs out before the kept money starts', () => {
+    expect(titles({ outlook: { left: 3900, kept: kept('2099-01-01'), stages: split(-600) } }))
+      .toEqual(['₱600.00 short before Jan 1']);
+    expect(titles({ outlook: { left: 5900, kept: kept('2099-01-01'), stages: split(1400) } })).toEqual([]);
+  });
+
+  it('asks to withdraw kept money once its day has come, and does not call the records wrong', () => {
+    expect(titles({ outlook: { balance_today: -300, left: 4200, kept: kept('2020-01-01') } }))
+      .toEqual(['₱4,500.00 in Jan <money> is ready to spend']);
+  });
+
   it('mentions a loan that is late, in words a name cannot break', () => {
     const late = [{ name: 'Ana', amount: 500, due_date: '2026-12-20' }];
     expect(titles({ owed_to_you: { total: 900, people: 2, late } })).toEqual(['Ana was to pay you back ₱500.00 by Dec 20']);
@@ -87,7 +106,7 @@ describe('what needs attention', () => {
 
   it('stops at four, the most pressing ones', () => {
     const all = titles({
-      outlook: { left: -1, due: { total: 1, items: [item('Water', 1, true)] }, next: { income: 1000, due: 3000, recorded: 0, left: -2000 },
+      outlook: { left: -1, due: { total: 1, items: [item('Water', 1, true)] }, next: { income: 1000, due: 3000, recorded: 0, kept: 0, left: -2000 },
         debt: { interest_a_month: 640, months_left: 15, costliest: { name: 'Card', rate: 24 } } },
       monthly_expenses: 17000,
       current: { over_limit: [{ name: 'Food', icon: '', amount: 475, limit: 3000 }] },
@@ -125,6 +144,22 @@ describe('the Overview page', () => {
     expect(big).toContain('Since Sep 15, 2026');
     expect(big).toContain('₱27,000.00');
     expect(document.body.textContent).not.toMatch(/average|usual|than last|a month|Financial health/i);
+  });
+
+  it('gives money kept for later its own days', async () => {
+    getDashboard.mockResolvedValue({ ...summary({ outlook: { left: 5900, kept: kept('2099-01-01'), stages: split(1400) } }),
+      total_saved: 6500, free_to_spend: 2450, reserved: { budgets: 3450, bills: 0, set_aside: 0, total: 3450 } });
+    await renderDashboard();
+    const page = document.querySelector('#page-container')!;
+    const now = document.querySelector('.stat')!.textContent!;
+    expect(now).toContain('Yours until Jan 1');
+    expect(now).toContain('₱1,400.00');
+    expect(now).toContain('₱200.00 a day for 7 days');
+    const stages = page.querySelector('[aria-label="Your money until the next payday"]')!.textContent!.replace(/\s+/g, ' ');
+    expect(stages).toContain('₱5,900.00');
+    expect(stages).toContain('Jan 1 to Jan 14 ₱321.42 a day for 14 days, with Jan <money>');
+    expect(page.textContent).toContain('₱4,500.00 of it to spend from Jan 1');
+    expect(page.textContent).toContain('Your balance and ₱4,500.00 kept to spend from Jan 1, less ₱3,450.00');
   });
 
   it('shows money lent out apart from the balance', async () => {

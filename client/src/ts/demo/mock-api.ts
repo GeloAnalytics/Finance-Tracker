@@ -168,7 +168,7 @@ function toDebt(d: DemoDebt): Debt {
 }
 
 function toSavingsGoal(g: DemoSavingsGoal): SavingsGoal {
-  return { ...g };
+  return { ...g, spend_from: g.spend_from ?? null };
 }
 
 const demoPaydays = (): number[] => getDemoData().paydays ?? [];
@@ -313,6 +313,8 @@ async function getDashboard(): Promise<DashboardData> {
     next_payday: nextPayday,
     balance,
     setAside,
+    kept: data.savingsGoals.filter((g) => g.spend_from && g.current_amount > 0)
+      .map((g) => ({ name: g.name, amount: g.current_amount, from: g.spend_from! })),
     entries: data.transactions.map((t) => ({
       date: t.date, type: t.type, amount: t.amount, budget_group: categoryById(t.category_id)?.budget_group ?? null,
     })),
@@ -327,7 +329,7 @@ async function getDashboard(): Promise<DashboardData> {
     period: { ...period, next_payday: nextPayday, paydays },
     total_balance: balance,
     reserved,
-    free_to_spend: Math.round((outlook.balance_today - reserved.total) * 100) / 100,
+    free_to_spend: Math.round((outlook.balance_today + outlook.kept.reduce((sum, k) => sum + k.amount, 0) - reserved.total) * 100) / 100,
     outlook,
     due_debts: dueDebts,
     total_income: totalIncome,
@@ -840,6 +842,7 @@ function createSavingsGoal(data: CreateSavingsGoalDTO): Promise<SavingsGoal> {
       target_amount: data.target_amount,
       current_amount: data.current_amount ?? 0,
       deadline: data.deadline ?? null,
+      spend_from: data.spend_from ?? null,
       icon: data.icon || '🎯',
       is_completed: (data.current_amount ?? 0) >= data.target_amount,
     };
@@ -858,6 +861,7 @@ function updateSavingsGoal(id: number, data: UpdateSavingsGoalDTO): Promise<Savi
     if (data.target_amount !== undefined) goal.target_amount = data.target_amount;
     if (data.current_amount !== undefined) goal.current_amount = data.current_amount;
     if (data.deadline !== undefined) goal.deadline = data.deadline;
+    if (data.spend_from !== undefined) goal.spend_from = data.spend_from;
     if (data.icon !== undefined) goal.icon = data.icon;
     if (data.is_completed !== undefined) goal.is_completed = data.is_completed;
     else if (data.current_amount !== undefined || data.target_amount !== undefined) {

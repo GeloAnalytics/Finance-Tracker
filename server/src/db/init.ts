@@ -298,6 +298,9 @@ export async function initializeDatabase(): Promise<void> {
       'ALTER TABLE bills_and_items ADD COLUMN IF NOT EXISTS paid_transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL'
     );
 
+    // Goals holding spending money for later (mirrors migrations/1786181568329).
+    await client.query('ALTER TABLE savings_goals ADD COLUMN IF NOT EXISTS spend_from DATE');
+
     // Per-account categories and payment links (mirrors migrations/1786181568321).
     await client.query(`
       ALTER TABLE categories ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;

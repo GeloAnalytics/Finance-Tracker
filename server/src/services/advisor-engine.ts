@@ -166,8 +166,11 @@ async function describePosition(userId: number, today: string): Promise<string> 
         : `Nothing left to pay before ${period.next_payday}.`,
       outlook.left < 0
         ? `That leaves them ${pesos(-outlook.left)} short.`
-        : `That leaves ${pesos(outlook.left)}, or ${pesos(outlook.per_day)} a day for ${outlook.days_left} days.`,
+        : outlook.stages.length > 1
+          ? `That leaves ${pesos(outlook.left)}: ${outlook.stages.map((s) => `${pesos(s.left)} from ${s.from} to ${s.to} (${pesos(s.per_day)} a day)`).join(', then ')}. Do not suggest spending a later part early.`
+          : `That leaves ${pesos(outlook.left)}, or ${pesos(outlook.per_day)} a day for ${outlook.days_left} days.`,
     ];
+    if (outlook.kept.length) lines.push(`Counted in that is spending money kept in savings goals: ${outlook.kept.map((k) => `${pesos(k.amount)} to spend from ${k.from}`).join('; ')}. It is not in the balance and not long-term savings.`);
     if (outlook.still_expected > 0) lines.push(`${pesos(outlook.still_expected)} of income is expected this period but not recorded yet; it is not counted above.`);
     lines.push(next.income > 0
       ? `The next period, from ${period.next_payday}, expects ${pesos(next.income)} with ${pesos(next.due)} due in it and ${pesos(next.recorded)} already recorded as spent or saved from it.`

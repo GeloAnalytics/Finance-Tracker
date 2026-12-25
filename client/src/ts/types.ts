@@ -75,6 +75,8 @@ export interface SavingsGoal {
   target_amount: number;
   current_amount: number;
   deadline: string | null;
+  /** The day the money in it becomes spending money; null for real savings. */
+  spend_from?: string | null;
   icon: string;
   is_completed: boolean;
 }
@@ -290,6 +292,7 @@ export interface CreateSavingsGoalDTO {
   target_amount: number;
   current_amount?: number;
   deadline?: string | null;
+  spend_from?: string | null;
   icon?: string;
 }
 

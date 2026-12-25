@@ -29,12 +29,12 @@ export async function getSavingsGoals(req: Request, res: Response) {
 export async function createSavingsGoal(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
-    const { name, target_amount, current_amount, deadline, icon } = req.body;
+    const { name, target_amount, current_amount, deadline, spend_from, icon } = req.body;
     const result = await pool.query(
-      `INSERT INTO savings_goals (user_id, name, target_amount, current_amount, deadline, icon, is_completed)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      `INSERT INTO savings_goals (user_id, name, target_amount, current_amount, deadline, icon, is_completed, spend_from)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
       [userId, name, target_amount, current_amount || 0, deadline ?? null, icon || '🎯',
-        Number(current_amount || 0) >= Number(target_amount)]
+        Number(current_amount || 0) >= Number(target_amount), spend_from ?? null]
     );
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
@@ -48,7 +48,7 @@ export async function updateSavingsGoal(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
     const { id } = req.params;
-    const { name, target_amount, current_amount, deadline, icon, is_completed } = req.body;
+    const { name, target_amount, current_amount, deadline, spend_from, icon, is_completed } = req.body;
 
     // Build dynamic update to avoid COALESCE preventing deadline from being cleared to NULL
     const setClauses: string[] = ['updated_at = NOW()'];
@@ -59,6 +59,7 @@ export async function updateSavingsGoal(req: Request, res: Response) {
     if (target_amount !== undefined) { setClauses.push(`target_amount = $${idx++}`); params.push(target_amount); }
     if (current_amount !== undefined) { setClauses.push(`current_amount = $${idx++}`); params.push(current_amount); }
     if (deadline !== undefined) { setClauses.push(`deadline = $${idx++}`); params.push(deadline ?? null); }
+    if (spend_from !== undefined) { setClauses.push(`spend_from = $${idx++}`); params.push(spend_from ?? null); }
     if (icon !== undefined) { setClauses.push(`icon = $${idx++}`); params.push(icon); }
     if (is_completed !== undefined) {
       setClauses.push(`is_completed = $${idx++}`);

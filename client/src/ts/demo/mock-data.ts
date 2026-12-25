@@ -54,6 +54,7 @@ export interface DemoSavingsGoal {
   target_amount: number;
   current_amount: number;
   deadline: string | null;
+  spend_from?: string | null;
   icon: string;
   is_completed: boolean;
 }

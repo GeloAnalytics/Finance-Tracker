@@ -852,6 +852,30 @@ async function moneyPlanning() {
   await call('delete', `/transactions/${out.id}`);
   assert.equal(await goalNow(), 3000);
 
+  // Spending money kept in a goal counts from its day, in the balance or not.
+  const unkept = await summary();
+  const nextDay = new Date(Date.parse(today) + 86400000).toISOString().slice(0, 10);
+  const marked = await call('put', `/savings/${goal.id}`, { spend_from: today });
+  assert.equal(marked.spend_from, today);
+  const keptNow = await summary();
+  assert.deepEqual([keptNow.outlook.left, keptNow.free_to_spend, keptNow.total_balance],
+    [unkept.outlook.left + 3000, unkept.free_to_spend + 3000, unkept.total_balance]);
+  assert.deepEqual(keptNow.outlook.kept, [{ name: 'Trip', amount: 3000, from: today }]);
+  await call('put', `/savings/${goal.id}`, { spend_from: nextDay });
+  const keptLater = await summary();
+  if (nextDay < keptLater.period.next_payday) {
+    assert.deepEqual(keptLater.outlook.stages.map(s => [s.from, s.days > 0]), [[today, true], [nextDay, true]]);
+    assert.equal(keptLater.outlook.left, keptNow.outlook.left);
+  }
+  await call('put', `/savings/${goal.id}`, { name: 'Trip' });
+  assert.equal((await call('get', '/savings')).data.find(g => g.id === goal.id).spend_from, nextDay, 'left as it was');
+  await call('put', `/savings/${goal.id}`, { spend_from: 'soon' }, 400);
+  await call('put', `/savings/${goal.id}`, { spend_from: null });
+  assert.equal((await summary()).outlook.left, unkept.outlook.left);
+  const direct = await call('post', '/savings', { name: 'Later', target_amount: 5, spend_from: nextDay }, 201);
+  assert.equal(direct.spend_from, nextDay);
+  await call('delete', `/savings/${direct.id}`);
+
   // ── Debt due day ─────────────────────────────────────────────────
   const debt = await call('post', '/debts', { name: 'Card', total_amount: 900, current_balance: 900, due_date: 15 }, 201);
   assert.deepEqual((await summary()).due_debts.map(d => [d.name, d.due_day, d.paid_this_month]), [['Card', 15, false]]);

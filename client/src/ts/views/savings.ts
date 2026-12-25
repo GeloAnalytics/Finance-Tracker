@@ -56,6 +56,11 @@ export const renderSavings = async () => {
             </div>
           </div>
           <div class="form-group">
+            <label class="form-label" for="goal-spend-from">Spend it from (optional)</label>
+            <input type="date" id="goal-spend-from" class="form-input">
+            <span class="form-hint">Only for spending money you are keeping for later. The Overview counts it as yours to spend from that day.</span>
+          </div>
+          <div class="form-group">
             <label class="form-label" for="goal-icon">Icon (emoji)</label>
             <input type="text" id="goal-icon" class="form-input" placeholder="🎯" maxlength="4" value="🎯">
           </div>
@@ -245,6 +250,7 @@ export const renderSavings = async () => {
             <div>
               <h3>${escapeHtml(g.name)}</h3>
               <div class="row-meta">${g.deadline ? `Target date ${formatDate(g.deadline)}` : 'No target date'}</div>
+              ${g.spend_from ? `<div class="row-meta"><span class="badge">Spending money from ${formatDate(g.spend_from)}</span></div>` : ''}
               ${paceLine(g)}
             </div>
             <div class="goal-figures">
@@ -340,12 +346,14 @@ export const renderSavings = async () => {
     const currentInput = document.getElementById('goal-current') as HTMLInputElement;
     const deadlineInput = document.getElementById('goal-deadline') as HTMLInputElement;
     const iconInput = document.getElementById('goal-icon') as HTMLInputElement;
+    const spendInput = document.getElementById('goal-spend-from') as HTMLInputElement;
 
     if (goal) {
       nameInput.value = goal.name;
       targetInput.value = String(goal.target_amount);
       currentInput.value = String(goal.current_amount);
       deadlineInput.value = goal.deadline ? goal.deadline.substring(0, 10) : '';
+      spendInput.value = goal.spend_from ? goal.spend_from.substring(0, 10) : '';
       iconInput.value = goal.icon || '🎯';
     } else {
       (document.getElementById('savings-form') as HTMLFormElement)?.reset();
@@ -375,6 +383,7 @@ export const renderSavings = async () => {
     const targetVal = parseFloat((document.getElementById('goal-target') as HTMLInputElement).value);
     const currentVal = parseFloat((document.getElementById('goal-current') as HTMLInputElement).value) || 0;
     const deadlineVal = (document.getElementById('goal-deadline') as HTMLInputElement).value || null;
+    const spendVal = (document.getElementById('goal-spend-from') as HTMLInputElement).value || null;
     const iconVal = (document.getElementById('goal-icon') as HTMLInputElement).value.trim() || '🎯';
 
     if (!nameVal) { showToast('Please enter a goal name', 'error'); return; }
@@ -392,6 +401,7 @@ export const renderSavings = async () => {
           target_amount: targetVal,
           current_amount: currentVal,
           deadline: deadlineVal,
+          spend_from: spendVal,
           icon: iconVal,
         });
         showToast('Savings goal updated!', 'success');
@@ -401,6 +411,7 @@ export const renderSavings = async () => {
           target_amount: targetVal,
           current_amount: currentVal,
           deadline: deadlineVal,
+          spend_from: spendVal,
           icon: iconVal,
         });
         showToast('Savings goal created!', 'success');

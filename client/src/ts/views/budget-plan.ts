@@ -69,7 +69,7 @@ export function mountPlanCards(onPickPeriod: (date: string) => void, onChange: (
       stat(
         period.left < 0 ? 'Short by' : over ? 'Left over' : 'Left to budget',
         peso(Math.abs(period.left)),
-        freeToSpend === null ? 'After bills and limits' : `${peso(freeToSpend)} free to spend today`,
+        freeToSpend === null ? 'After bills and limits' : `${peso(freeToSpend)} free to spend`,
         period.left < 0 ? 'negative' : 'positive',
       ),
     ].join('');

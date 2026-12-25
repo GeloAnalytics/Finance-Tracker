@@ -36,7 +36,7 @@ export async function loadOverview(userId: number, today: string) {
 
   const [
     allTimeRows, periodRows, rollingIncome, trend, recent, debts, savingsTotal, pendingBills, pendingBillsTotal,
-    wallets, reserved, moneyRows, limits, unpaid, planInputs, loans,
+    wallets, reserved, moneyRows, limits, unpaid, planInputs, loans, kept,
   ] = await Promise.all([
     pool.query(`
       SELECT ${KIND} AS kind, COALESCE(SUM(t.amount), 0) AS total
@@ -119,6 +119,10 @@ export async function loadOverview(userId: number, today: string) {
         WHERE user_id = $1 AND status = 'pending' AND item_type = 'bill'`, [userId]),
     loadPlanInputs(userId, [today, nextPayday], today, schedule),
     loadLoans(userId),
+    // Goals that hold spending money for later.
+    pool.query(
+      `SELECT name, current_amount AS amount, TO_CHAR(spend_from, 'YYYY-MM-DD') AS "from" FROM savings_goals
+        WHERE user_id = $1 AND spend_from IS NOT NULL AND current_amount > 0 ORDER BY spend_from, id`, [userId]),
   ]);
 
   const allTime = toTotals(allTimeRows.rows);
@@ -171,14 +175,17 @@ export async function loadOverview(userId: number, today: string) {
   });
   const [now, next] = planInputs.map(buildPlan);
   const outlook = buildOutlook({
-    today, next_payday: nextPayday, balance, setAside: reserved.set_aside, entries: rows, now, next, debts: owing,
+    today, next_payday: nextPayday, balance, setAside: reserved.set_aside,
+    kept: kept.rows.map((k: any) => ({ ...k, amount: Number(k.amount) })), entries: rows, now, next, debts: owing,
   });
+
+  const keptNow = outlook.kept.reduce((sum, k) => sum + k.amount, 0);
 
   return {
     period: { ...period, next_payday: nextPayday, paydays },
     total_balance: balance,
     reserved,
-    free_to_spend: Math.round((outlook.balance_today - reserved.total) * 100) / 100,
+    free_to_spend: Math.round((outlook.balance_today + keptNow - reserved.total) * 100) / 100,
     outlook,
     due_debts: debts.rows
       .filter((d: any) => Number(d.current_balance) > 0 && d.due_day !== null)

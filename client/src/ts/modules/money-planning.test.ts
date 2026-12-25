@@ -252,6 +252,23 @@ describe('demo money planning', () => {
     await mockApi.deleteTransaction(spent.id);
   });
 
+  it('counts a goal as money to spend from its day on, wherever the money is', async () => {
+    const before = await mockApi.getDashboard();
+    const goal = await mockApi.createSavingsGoal({ name: 'Later', target_amount: 900, spend_from: todayString() });
+    await mockApi.contributeSavings(goal.id, 900);
+    const kept = await mockApi.getDashboard();
+    expect(kept.total_balance).toBe(before.total_balance - 900);
+    expect(kept.outlook.left).toBe(before.outlook.left);
+    expect(kept.free_to_spend).toBe(kept.outlook.balance_today + 900 - kept.reserved.total);
+    await mockApi.withdrawSavings(goal.id, 400);
+    expect((await mockApi.getDashboard()).outlook.left).toBe(before.outlook.left);
+    await mockApi.updateSavingsGoal(goal.id, { spend_from: null });
+    const saved = await mockApi.getDashboard();
+    expect(saved.outlook).toMatchObject({ left: before.outlook.left - 500, kept: [] });
+    await mockApi.withdrawSavings(goal.id, 500);
+    await mockApi.deleteSavingsGoal(goal.id);
+  });
+
   it('adds borrowed money to the balance and a debt, never to income', async () => {
     const before = await mockApi.getDashboard();
     const walletsBefore = await mockApi.getWallets();
