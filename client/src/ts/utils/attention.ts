@@ -95,6 +95,20 @@ export function needsAttention(summary: DashboardData): Attention[] {
     });
   }
 
+  const { late: unpaid } = summary.owed_to_you;
+  if (unpaid.length) {
+    const total = unpaid.reduce((sum, loan) => sum + loan.amount, 0);
+    found.push({
+      tone: 'info',
+      title: unpaid.length === 1
+        ? `${unpaid[0].name} was to pay you back ${peso(total)} by ${formatDate(unpaid[0].due_date, { month: 'short', day: 'numeric' })}`
+        : `${names(unpaid.map((loan) => loan.name))} are late paying you back ${peso(total)}`,
+      detail: 'If it has arrived, record it with Got paid. If not, you may want to ask, or agree on a new date.',
+      href: '#debts',
+      action: 'See loans',
+    });
+  }
+
   const { costliest, interest_a_month: interest } = outlook.debt;
   if (costliest && interest >= 1) {
     found.push({

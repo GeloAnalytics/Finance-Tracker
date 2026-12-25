@@ -13,7 +13,7 @@ export interface DemoCategory {
 
 export interface DemoTransaction {
   id: number;
-  type: 'income' | 'expense' | 'borrowed';
+  type: 'income' | 'expense' | 'borrowed' | 'lent' | 'repaid';
   amount: number;
   category_id: number | null;
   description: string | null;
@@ -22,6 +22,7 @@ export interface DemoTransaction {
   debt_id?: number | null;
   savings_goal_id?: number | null;
   reserve_id?: number | null;
+  loan_id?: number | null;
   wallet_id?: number | null;
 }
 

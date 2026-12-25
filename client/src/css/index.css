@@ -263,6 +263,7 @@ svg { display: block; flex-shrink: 0; }
 .form-group { display: flex; flex-direction: column; gap: var(--space-2xs); min-width: 0; }
 .form-label { font-size: var(--text-sm); font-weight: 700; }
 .form-hint { color: var(--color-ink-3); font-size: var(--text-xs); }
+.settled summary { min-height: 44px; display: flex; align-items: center; color: var(--color-ink-2); font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
 .check-line { display: flex; align-items: center; gap: var(--space-xs); min-height: 44px; font-size: var(--text-sm); }
 .check-line input { width: 18px; height: 18px; flex: none; accent-color: var(--color-royal); }
 .form-input, .form-select {

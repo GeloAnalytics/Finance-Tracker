@@ -154,7 +154,7 @@ The user's expenses change from one month or pay period to the next, so do not a
 /** What is in hand, what is due and what comes next. */
 async function describePosition(userId: number, today: string): Promise<string> {
   try {
-    const { total_balance, reserved, outlook, overall, current, period } = await loadOverview(userId, today);
+    const { total_balance, reserved, outlook, overall, current, period, owed_to_you: owed } = await loadOverview(userId, today);
     const pesos = (n: number) => `₱${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
     const { due, next, debt } = outlook;
     const lines = [
@@ -173,6 +173,11 @@ async function describePosition(userId: number, today: string): Promise<string> 
       ? `The next period, from ${period.next_payday}, expects ${pesos(next.income)} with ${pesos(next.due)} due in it and ${pesos(next.recorded)} already recorded as spent or saved from it.`
       : `No income is known for the next period, from ${period.next_payday}; ${pesos(next.due)} falls due in it.`);
     lines.push(`Net worth ${pesos(overall.net_worth)}.`);
+    // How much, not who: other people's names stay out of what is sent.
+    if (owed.total > 0) {
+      const late = owed.late.reduce((sum, loan) => sum + loan.amount, 0);
+      lines.push(`Lent to other people and not paid back yet: ${pesos(owed.total)}${late > 0 ? `, ${pesos(late)} of it past the agreed date` : ''}. It is in the net worth but not in the balance, so do not count on it as money to spend.`);
+    }
     if (debt.interest_a_month > 0) lines.push(`Debt interest is about ${pesos(debt.interest_a_month)} a month.`);
     if (current.over_limit.length) lines.push(`Over their limit: ${current.over_limit.map((c) => `${c.name} by ${pesos(c.amount)}`).join(', ')}.`);
     return lines.join('\n');
@@ -191,20 +196,22 @@ async function analyzeUserFinances(userId: number, period: Period): Promise<stri
       GROUP BY 1
     `, [period.start, period.end, userId]);
 
-    let income = 0, expenses = 0, saved = 0, borrowed = 0;
+    let income = 0, expenses = 0, saved = 0, borrowed = 0, lent = 0, repaid = 0;
     monthly.rows.forEach((r: any) => {
       if (r.kind === 'income') income = parseFloat(r.total);
       if (r.kind === 'expense') expenses = parseFloat(r.total);
       if (r.kind === 'saved') saved = parseFloat(r.total);
       if (r.kind === 'borrowed') borrowed = parseFloat(r.total);
+      if (r.kind === 'lent') lent = parseFloat(r.total);
+      if (r.kind === 'repaid') repaid = parseFloat(r.total);
     });
 
-    if (income === 0 && expenses === 0 && saved === 0 && borrowed === 0) {
+    if (monthly.rows.length === 0) {
       return `No transactions recorded yet this period.`;
     }
 
     const savingsRate = income > 0 ? ((income - expenses) / income * 100) : 0;
-    return `This period's income: ₱${income.toLocaleString()}, expenses: ₱${expenses.toLocaleString()}, set aside in savings and investments: ₱${saved.toLocaleString()} (not counted as spending), not spent: ₱${(income - expenses).toLocaleString()} (${savingsRate.toFixed(1)}% savings rate).${borrowed > 0 ? ` Borrowed: ₱${borrowed.toLocaleString()} (to be paid back, not counted as income).` : ''}\n`;
+    return `This period's income: ₱${income.toLocaleString()}, expenses: ₱${expenses.toLocaleString()}, set aside in savings and investments: ₱${saved.toLocaleString()} (not counted as spending), not spent: ₱${(income - expenses).toLocaleString()} (${savingsRate.toFixed(1)}% savings rate).${borrowed > 0 ? ` Borrowed: ₱${borrowed.toLocaleString()} (to be paid back, not counted as income).` : ''}${lent > 0 ? ` Lent to others: ₱${lent.toLocaleString()} (not counted as spending).` : ''}${repaid > 0 ? ` Paid back by others: ₱${repaid.toLocaleString()} (not counted as income).` : ''}\n`;
   } catch {
     return `Could not fetch finance data.`;
   }

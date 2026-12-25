@@ -52,7 +52,7 @@ export async function initializeDatabase(): Promise<void> {
       CREATE TABLE IF NOT EXISTS transactions (
           id SERIAL PRIMARY KEY,
           user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-          type VARCHAR(10) NOT NULL CHECK (type IN ('income', 'expense', 'borrowed')),
+          type VARCHAR(10) NOT NULL CHECK (type IN ('income', 'expense', 'borrowed', 'lent', 'repaid')),
           amount DECIMAL(12,2) NOT NULL CHECK (amount > 0),
           category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
           description TEXT,
@@ -427,17 +427,33 @@ export async function initializeDatabase(): Promise<void> {
       );
     `);
 
-    // Borrowed money as its own type (mirrors migrations/1786181568326).
+    // Borrowed money as its own type, and money lent to others with the people
+    // who owe it (mirrors migrations/1786181568326 and 1786181568328).
     await client.query(`
+      CREATE TABLE IF NOT EXISTS loans_given (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          name VARCHAR(100) NOT NULL,
+          due_date DATE,
+          -- Lent before the user kept records, so no entry says so.
+          untracked DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK (untracked >= 0),
+          -- The rest is not expected back.
+          forgiven BOOLEAN NOT NULL DEFAULT FALSE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_loans_given_user ON loans_given(user_id);
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS loan_id INTEGER REFERENCES loans_given(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS idx_transactions_loan ON transactions(loan_id) WHERE loan_id IS NOT NULL;
       DO $$
       BEGIN
         IF NOT EXISTS (
           SELECT 1 FROM pg_constraint
-          WHERE conrelid = 'transactions'::regclass AND pg_get_constraintdef(oid) LIKE '%borrowed%'
+          WHERE conrelid = 'transactions'::regclass AND pg_get_constraintdef(oid) LIKE '%repaid%'
         ) THEN
           ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_type_check;
           ALTER TABLE transactions ADD CONSTRAINT transactions_type_check
-            CHECK (type IN ('income', 'expense', 'borrowed'));
+            CHECK (type IN ('income', 'expense', 'borrowed', 'lent', 'repaid'));
         END IF;
       END $$;
     `);

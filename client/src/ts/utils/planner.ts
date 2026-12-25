@@ -49,7 +49,7 @@ export interface PlanDebt {
 
 export interface PlanTransaction {
   id: number;
-  type: 'income' | 'expense' | 'borrowed';
+  type: 'income' | 'expense' | 'borrowed' | 'lent' | 'repaid';
   amount: number;
   category_id: number | null;
   date: string;

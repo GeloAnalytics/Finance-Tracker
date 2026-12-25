@@ -8,14 +8,15 @@ const getDashboard = vi.hoisted(() => vi.fn());
 vi.mock('../api.js', () => ({ api: { getDashboard } }));
 import { renderDashboard } from '../views/dashboard.js';
 
-type Changes = Partial<Pick<DashboardData, 'monthly_income' | 'monthly_expenses' | 'monthly_saved' | 'monthly_borrowed'>> & { outlook?: Partial<DashboardData['outlook']>; overall?: Partial<DashboardData['overall']>; current?: Partial<DashboardData['current']> };
+type Changes = Partial<Pick<DashboardData, 'monthly_income' | 'monthly_expenses' | 'monthly_saved' | 'monthly_borrowed' | 'monthly_lent' | 'owed_to_you'>> & { outlook?: Partial<DashboardData['outlook']>; overall?: Partial<DashboardData['overall']>; current?: Partial<DashboardData['current']> };
 const summary = ({ outlook, overall, current, ...money }: Changes = {}): DashboardData => ({
   period: { start: '2026-12-15', end: '2026-12-29', paydays: [15, 30], next_payday: '2026-12-30' },
   total_balance: 6000, total_income: 0, total_expenses: 0, total_saved: 0,
-  monthly_income: 15000, monthly_borrowed: 0, budget_income: 15000, monthly_expenses: 9000, monthly_saved: 0,
+  monthly_income: 15000, monthly_borrowed: 0, monthly_lent: 0, monthly_repaid: 0, budget_income: 15000, monthly_expenses: 9000, monthly_saved: 0,
   reserved: { budgets: 0, bills: 0, set_aside: 0, total: 0 }, free_to_spend: 6000,
   due_debts: [], pending_bills_total: 0, pending_bills_count: 0, upcoming_bills: [],
   health_score: null, health_factors: [], month_trend: [], spending_by_category: [], monthly_trend: [],
+  owed_to_you: { total: 0, people: 0, late: [] },
   recent_transactions: [], active_debts_total: 0, savings_progress: 0,
   outlook: {
     balance_today: 6000, dated_ahead: null, days_left: 5, due: { total: 0, items: [] }, left: 6000, per_day: 1200, still_expected: 0,
@@ -77,6 +78,13 @@ describe('what needs attention', () => {
     expect(first.href).toBe('#debts');
   });
 
+  it('mentions a loan that is late, in words a name cannot break', () => {
+    const late = [{ name: 'Ana', amount: 500, due_date: '2026-12-20' }];
+    expect(titles({ owed_to_you: { total: 900, people: 2, late } })).toEqual(['Ana was to pay you back ₱500.00 by Dec 20']);
+    expect(titles({ owed_to_you: { total: 900, people: 2, late: [...late, { name: 'Ben', amount: 400, due_date: '2026-12-21' }] } }))
+      .toEqual(['Ana and Ben are late paying you back ₱900.00']);
+  });
+
   it('stops at four, the most pressing ones', () => {
     const all = titles({
       outlook: { left: -1, due: { total: 1, items: [item('Water', 1, true)] }, next: { income: 1000, due: 3000, recorded: 0, left: -2000 },
@@ -117,6 +125,17 @@ describe('the Overview page', () => {
     expect(big).toContain('Since Sep 15, 2026');
     expect(big).toContain('₱27,000.00');
     expect(document.body.textContent).not.toMatch(/average|usual|than last|a month|Financial health/i);
+  });
+
+  it('shows money lent out apart from the balance', async () => {
+    getDashboard.mockResolvedValue(summary({ monthly_lent: 500, owed_to_you: { total: 900, people: 2, late: [] } }));
+    await renderDashboard();
+    const card = document.querySelector('.balance-card')!.textContent!;
+    expect(card).toContain('₱900.00 lent out, not counted here');
+    expect(card).toMatch(/Lent\s*₱500\.00/);
+    const big = document.querySelector('#view-big')!.textContent!;
+    expect(big).toContain('and ₱900.00 owed to you');
+    expect(big).toContain('2 people');
   });
 
   it('says how much of what was kept is in savings, or that it was overspent', async () => {

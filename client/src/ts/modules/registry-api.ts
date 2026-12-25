@@ -12,6 +12,8 @@ import { notesApi } from './notes/api.js';
 import { mockNotesApi } from './notes/mock.js';
 import { plannerApi } from './planner/api.js';
 import { mockPlannerApi } from './planner/mock.js';
+import { lendingApi } from './lending/api.js';
+import { mockLendingApi } from './lending/mock.js';
 
 export const moduleLiveApi = {
   ...groceriesApi,
@@ -20,6 +22,7 @@ export const moduleLiveApi = {
   ...mealsApi,
   ...notesApi,
   ...plannerApi,
+  ...lendingApi,
 };
 
 export const moduleMockApi = {
@@ -29,4 +32,5 @@ export const moduleMockApi = {
   ...mockMealsApi,
   ...mockNotesApi,
   ...mockPlannerApi,
+  ...mockLendingApi,
 };

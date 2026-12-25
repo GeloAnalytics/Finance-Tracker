@@ -13,8 +13,11 @@ export interface Category {
   use_count?: number;
 }
 
-/** Borrowed money raises the balance but is not income. */
-export type EntryType = 'income' | 'expense' | 'borrowed';
+/**
+ * Borrowed money raises the balance but is not income. Money lent to someone
+ * lowers it without being spent, and comes back as `repaid`.
+ */
+export type EntryType = 'income' | 'expense' | 'borrowed' | 'lent' | 'repaid';
 
 export interface Transaction {
   id: number;
@@ -29,6 +32,8 @@ export interface Transaction {
   debt_id?: number | null;
   savings_goal_id?: number | null;
   reserve_id?: number | null;
+  /** Whose loan it is, for money lent or paid back. */
+  loan_id?: number | null;
   from_bill?: boolean;
   wallet_id?: number | null;
   wallet_name?: string | null;
@@ -101,6 +106,11 @@ export interface DashboardData {
   monthly_income: number;
   /** Borrowed this period; in the balance, not in the income. */
   monthly_borrowed: number;
+  /** Lent to others, and paid back by them, this period. */
+  monthly_lent: number;
+  monthly_repaid: number;
+  /** What others still owe the user; not in the balance. */
+  owed_to_you: { total: number; people: number; late: { name: string; amount: number; due_date: string }[] };
   /** Income received during the trailing 30 days; appropriate for funding the next budget period. */
   budget_income: number;
   monthly_expenses: number;
@@ -257,6 +267,9 @@ export interface CreateTransactionDTO {
   /** Borrowed money only: the debt it adds to, or a new one to list. */
   debt_id?: number;
   new_debt?: boolean;
+  /** Money lent or paid back only: whose loan it is, or a new person. */
+  loan_id?: number;
+  new_loan?: { name: string; due_date?: string | null };
 }
 
 export type UpdateTransactionDTO = Partial<Omit<CreateTransactionDTO, 'debt_id' | 'new_debt'>>;
