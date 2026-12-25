@@ -29,7 +29,8 @@ export const renderBills = async () => {
     </div>
 
     <section class="stat-row">
-      <div class="stat"><div class="stat-label">Bills to pay</div><div class="stat-value" id="stat-pending-bills">—</div><div class="stat-note">With every payment left on bills that end</div></div>
+      <div class="stat"><div class="stat-label" id="stat-due-label">Due before next payday</div><div class="stat-value" id="stat-due">—</div><div class="stat-note" id="stat-due-note"></div></div>
+      <div class="stat"><div class="stat-label">All bills to pay</div><div class="stat-value" id="stat-pending-bills">—</div><div class="stat-note">With every payment left on bills that end</div></div>
       <div class="stat"><div class="stat-label">Things to buy</div><div class="stat-value" id="stat-pending-buy">—</div></div>
     </section>
 
@@ -219,7 +220,7 @@ export const renderBills = async () => {
   // ── Load ─────────────────────────────────────────────────────────────────
   const loadAll = async () => {
     try {
-      const res = await api.getBills();
+      const [res, summary] = await Promise.all([api.getBills(), api.getDashboard().catch(() => null)]);
       if (!isActiveView()) return;
       allItems = res.data;
       const pendingBills = document.getElementById('stat-pending-bills');
@@ -227,6 +228,18 @@ export const renderBills = async () => {
       if (!pendingBills || !pendingBuy) return;
       pendingBills.textContent = fmt(res.total_pending_bills);
       pendingBuy.textContent = fmt(res.total_pending_to_buy);
+      if (summary) {
+        const { outlook, period } = summary;
+        const due = outlook.due.items.filter((item) => item.source === 'bill');
+        const debts = outlook.due.items.length - due.length;
+        const set = (id: string, text: string) => { document.getElementById(id)!.textContent = text; };
+        set('stat-due-label', `Due before ${formatDate(period.next_payday, { month: 'short', day: 'numeric' })}`);
+        set('stat-due', fmt(due.reduce((sum, item) => sum + item.amount, 0)));
+        set('stat-due-note', [
+          due.length ? `${due.length} to pay` : 'Nothing to pay',
+          debts ? `${debts} debt payment${debts === 1 ? '' : 's'} besides` : '',
+        ].filter(Boolean).join(' · '));
+      }
       renderList();
     } catch {
       showToast('Failed to load bills', 'error');

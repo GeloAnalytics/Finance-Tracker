@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { PoolClient } from 'pg';
 import pool from '../db/connection';
 import { getToday } from '../utils/dates';
 import { userIdOf } from '../utils/user';
@@ -86,12 +87,29 @@ export async function createTransaction(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
     const { type, amount, category_id, description, date, wallet_id } = req.body;
+    // Categories sort income and spending; borrowed money is neither.
+    const category = type === 'borrowed' ? null : category_id || null;
 
-    const result = await pool.query(
-      `INSERT INTO transactions (user_id, type, amount, category_id, description, date, wallet_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [userId, type, amount, category_id || null, description || null, date || getToday(req), wallet_id ?? null]
+    const insert = (db: Pick<PoolClient, 'query'>, debtId: number | null) => db.query(
+      `INSERT INTO transactions (user_id, type, amount, category_id, description, date, wallet_id, debt_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [userId, type, amount, category, description || null, date || getToday(req), wallet_id ?? null, debtId]
     );
+    const { debt_id, new_debt } = req.body;
+    const result = debt_id || new_debt ? await withTransaction(async client => {
+      if (new_debt) {
+        const debt = await client.query(
+          `INSERT INTO debts (user_id, name, total_amount, current_balance) VALUES ($1, $2, $3, $3) RETURNING id`,
+          [userId, (description || 'Borrowed money').slice(0, 100), amount]
+        );
+        return insert(client, debt.rows[0].id);
+      }
+      const debt = await client.query('SELECT id FROM debts WHERE id = $1 AND user_id = $2 FOR UPDATE', [debt_id, userId]);
+      if (!debt.rows.length) return null;
+      await applyPaymentChange(client, userId, { type, debt_id }, paymentEffect({ type, amount, debt_id }));
+      return insert(client, debt_id);
+    }) : await insert(pool, null);
+    if (!result) return res.status(404).json({ error: 'Debt not found' });
 
     // Fetch with category info
     const full = await pool.query(
@@ -119,10 +137,15 @@ export async function updateTransaction(req: Request, res: Response) {
     const setClauses: string[] = ['updated_at = NOW()'];
     const params: any[] = [];
     let idx = 1;
+    let categoryAt = -1;
 
     if (type !== undefined) { setClauses.push(`type = $${idx++}`); params.push(type); }
     if (amount !== undefined) { setClauses.push(`amount = $${idx++}`); params.push(amount); }
-    if (category_id !== undefined) { setClauses.push(`category_id = $${idx++}`); params.push(category_id ?? null); }
+    if (category_id !== undefined || type === 'borrowed') {
+      categoryAt = params.length;
+      setClauses.push(`category_id = $${idx++}`);
+      params.push(type === 'borrowed' ? null : category_id ?? null);
+    }
     if (description !== undefined) { setClauses.push(`description = $${idx++}`); params.push(description ?? null); }
     if (date !== undefined) { setClauses.push(`date = $${idx++}`); params.push(date); }
     if (wallet_id !== undefined) { setClauses.push(`wallet_id = $${idx++}`); params.push(wallet_id); }
@@ -136,6 +159,8 @@ export async function updateTransaction(req: Request, res: Response) {
       const before = (await client.query(
         'SELECT * FROM transactions WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, userId])).rows[0];
       if (!before) return false;
+      // Borrowed money has no category, also when only that was sent.
+      if (type === undefined && before.type === 'borrowed' && categoryAt >= 0) params[categoryAt] = null;
       const after = (await client.query(
         `UPDATE transactions SET ${setClauses.join(', ')} WHERE id = $${idx} ${whereClause} RETURNING *`,
         params
@@ -151,7 +176,7 @@ export async function updateTransaction(req: Request, res: Response) {
           );
         }
       } else {
-        // Turned from spending into income or back: it no longer pays anything.
+        // Turned into another type: it no longer pays, or adds to, anything.
         await applyPaymentChange(client, userId, before, -paymentEffect(before));
         await reopenPaidItem(client, userId, before.id);
         await client.query(

@@ -32,17 +32,26 @@ export const deleteAccountSchema = z.object({
 });
 
 // Transaction schemas
+const entryType = z.enum(['income', 'expense', 'borrowed']);
+
 export const createTransactionSchema = z.object({
-  type: z.enum(['income', 'expense']),
+  type: entryType,
   amount: positiveAmount,
   category_id: z.coerce.number().int().positive().nullable().optional(),
   description: z.string().trim().max(500).nullable().optional(),
   date: dateOnly.optional(),
   wallet_id: optionalId,
+  // Borrowed money only: the debt it adds to, or a new one to list.
+  debt_id: optionalId,
+  new_debt: z.boolean().optional(),
+}).refine((data) => data.type === 'borrowed' || (!data.debt_id && !data.new_debt), {
+  message: 'Only borrowed money can add to a debt',
+}).refine((data) => !(data.debt_id && data.new_debt), {
+  message: 'Choose one debt',
 });
 
 export const updateTransactionSchema = z.object({
-  type: z.enum(['income', 'expense']).optional(),
+  type: entryType.optional(),
   amount: positiveAmount.optional(),
   category_id: z.coerce.number().int().positive().nullable().optional(),
   description: z.string().trim().max(500).nullable().optional(),
@@ -134,6 +143,11 @@ export const createBudgetSchema = z.object({
 
 export const copyBudgetsSchema = z.object({
   date: dateOnly.optional(),
+});
+
+export const joinPeriodsSchema = z.object({
+  date: dateOnly,
+  joined: z.boolean(),
 });
 
 // Days of the month the account is paid on; an empty list means calendar months.

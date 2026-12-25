@@ -26,6 +26,7 @@ export const renderDebts = async () => {
         <div>
           <div class="label">Total debt</div>
           <div class="balance-figure" id="debt-total">…</div>
+          <div class="label" id="debt-cost"></div>
         </div>
       </section>
       <section class="card">
@@ -166,6 +167,8 @@ export const renderDebts = async () => {
     }
   });
 
+  const monthlyInterest = (d: Debt) => ((d.current_balance || 0) * (d.interest_rate || 0)) / 1200;
+
   // ── Load Debts ───────────────────────────────────────────────────────────────
   const loadDebts = async () => {
     try {
@@ -175,6 +178,13 @@ export const renderDebts = async () => {
       const list = document.getElementById('debt-list');
       const totalEl = document.getElementById('debt-total');
       if (!list || !totalEl) return;
+
+      // What owing it costs, before anything is paid off.
+      const interest = debtsCache.reduce((sum, d) => sum + monthlyInterest(d), 0);
+      const minimums = debtsCache.reduce((sum, d) => sum + Math.min(d.minimum_payment || 0, d.current_balance || 0), 0);
+      document.getElementById('debt-cost')!.textContent = minimums || interest
+        ? `${peso(minimums)} a month in minimum payments, ${peso(interest)} of it interest` : '';
+      void showPayoff();
 
       if (debtsCache.length === 0) {
         list.innerHTML = '<div class="empty-state">No debts recorded.</div>';
@@ -200,7 +210,7 @@ export const renderDebts = async () => {
               <div>
                 <div class="row-title">${escapeHtml(d.name)} ${balance === 0 ? '<span class="badge badge-positive">Paid off</span>' : ''}</div>
                 <div class="row-meta">
-                  <span>${interest.toFixed(2)}% a year</span>
+                  <span>${interest.toFixed(2)}% a year${monthlyInterest(d) >= 1 ? `, about ${peso(monthlyInterest(d))} a month` : ''}</span>
                   <span>Minimum ${peso(minimum)}</span>
                   <span>${paid.toFixed(0)}% of ${peso(d.total_amount)} paid</span>
                   ${due ? `<span>${paidThisMonth.has(d.id) ? 'Next due' : 'Due'} ${formatDate(due, { month: 'short', day: 'numeric' })}</span>` : ''}
@@ -258,7 +268,7 @@ export const renderDebts = async () => {
   };
 
   // ── Calculate Payoff Plan ────────────────────────────────────────────────────
-  document.getElementById('btn-calc-payoff')?.addEventListener('click', async () => {
+  const showPayoff = async () => {
     const method = (document.getElementById('payoff-method') as HTMLSelectElement).value;
     const res = document.getElementById('payoff-result');
     const calcBtn = document.getElementById('btn-calc-payoff') as HTMLButtonElement;
@@ -270,14 +280,23 @@ export const renderDebts = async () => {
 
     try {
       const extra = Math.max(Number((document.getElementById('payoff-extra') as HTMLInputElement).value) || 0, 0);
-      const plan = await api.getPayoffPlan(method, extra);
+      const [plan, minimumOnly] = await Promise.all([
+        api.getPayoffPlan(method, extra),
+        extra ? api.getPayoffPlan(method, 0) : null,
+      ]);
       if (plan.order.length === 0) {
         res.innerHTML = '<span class="muted">No active debts to calculate. Add a debt first.</span>';
       } else if (!plan.payable) {
         res.innerHTML = '<span class="negative">At these minimum payments your debts will not be cleared within 30 years. Raise a minimum payment and calculate again.</span>';
       } else {
-        const interest = plan.total_interest.toLocaleString('en-US', { minimumFractionDigits: 2 });
-        res.innerHTML = `Using the <strong>${escapeHtml(method)}</strong> method${extra ? `, paying ${peso(extra)} extra a month,` : ''} you can be debt-free in <strong>${escapeHtml(plan.total_months)} months</strong>. Total interest paid: <strong>₱${interest}</strong>.`;
+        const now = new Date();
+        const done = new Date(now.getFullYear(), now.getMonth() + plan.total_months, 1)
+          .toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+        const saved = !minimumOnly ? ''
+          : minimumOnly.payable
+            ? ` That is ${minimumOnly.total_months - plan.total_months} months sooner and ${peso(minimumOnly.total_interest - plan.total_interest)} less interest than minimums alone.`
+            : ' Minimum payments alone would not clear them.';
+        res.innerHTML = `${extra ? `Paying ${peso(extra)} extra a month` : 'At the minimum payments'}, you can be debt-free by <strong>${done}</strong> (${plan.total_months} months). Interest on the way: <strong>${peso(plan.total_interest)}</strong>.${saved}`;
       }
     } catch {
       res.innerHTML = '<span class="negative">Could not calculate a plan. Please try again.</span>';
@@ -285,7 +304,9 @@ export const renderDebts = async () => {
       calcBtn.disabled = false;
       calcBtn.textContent = 'Calculate plan';
     }
-  });
+  };
+  document.getElementById('btn-calc-payoff')?.addEventListener('click', () => void showPayoff());
+  document.getElementById('payoff-method')?.addEventListener('change', () => void showPayoff());
 
   // ── Modal Logic ──────────────────────────────────────────────────────────────
   const modal = document.getElementById('debt-modal');

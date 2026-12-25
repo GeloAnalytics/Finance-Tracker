@@ -227,6 +227,8 @@ svg { display: block; flex-shrink: 0; }
   color: var(--color-royal);
   font-size: var(--text-lg);
 }
+.tile.tone-bad { background: var(--color-negative-wash); color: var(--color-negative); }
+.tile.tone-warn { background: var(--color-warning-wash); color: var(--color-warning); }
 .day-heading { padding: var(--space-md) 0 var(--space-2xs); color: var(--color-ink-2); font-size: var(--text-sm); font-weight: 700; }
 .day-heading:first-child { padding-top: 0; }
 

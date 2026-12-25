@@ -9,6 +9,11 @@
 // period starts on the day the salary was recorded when that was up to
 // EARLY_DAYS ahead. With none recorded, a weekend payday is expected on the
 // Friday. `paidOn` is the dates salary was recorded.
+//
+// Two pay periods in a row can be joined into one, for pay that has to last
+// through both. `joined` is the scheduled paydays that no longer start a period
+// of their own. Such a period keeps its number but holds no days, so counting
+// periods by number still works: the joined pair counts as two.
 
 export interface Period {
   start: string;
@@ -40,8 +45,13 @@ export function scheduledPayday(index: number, paydays: number[]): string {
   return isoDate(new Date(Date.UTC(year, month, Math.min(days[index - months * days.length], last))));
 }
 
+/** Whether period number `index` is part of the one before it. */
+export const isJoined = (index: number, paydays: number[], joined: string[]): boolean =>
+  paydays.length > 1 && joined.includes(scheduledPayday(index, paydays));
+
 /** The first day of period number `index`. */
-export function periodStart(index: number, paydays: number[], paidOn: string[] = []): string {
+export function periodStart(index: number, paydays: number[], paidOn: string[] = [], joined: string[] = []): string {
+  if (isJoined(index, paydays, joined)) return periodStart(index + 1, paydays, paidOn, joined);
   const scheduled = scheduledPayday(index, paydays);
   if (!paydays.length) return scheduled;
   const previous = scheduledPayday(index - 1, paydays);
@@ -54,21 +64,46 @@ export function periodStart(index: number, paydays: number[], paidOn: string[] =
 }
 
 /** The number of the period that `date` (YYYY-MM-DD) falls in. */
-export function periodIndex(date: string, paydays: number[], paidOn: string[] = []): number {
+export function periodIndex(date: string, paydays: number[], paidOn: string[] = [], joined: string[] = []): number {
   const [year, month] = date.split('-').map(Number);
   const perMonth = payDays(paydays).length;
   // Early pay can start next month's first period at the end of this month.
   let index = (year * 12 + month + 1) * perMonth - 1;
-  while (periodStart(index, paydays, paidOn) > date) index--;
+  while (periodStart(index, paydays, paidOn, joined) > date) index--;
   return index;
 }
 
-export function periodNumber(index: number, paydays: number[], paidOn: string[] = []): Period {
-  return { start: periodStart(index, paydays, paidOn), end: daysBefore(periodStart(index + 1, paydays, paidOn), 1) };
+export function periodNumber(index: number, paydays: number[], paidOn: string[] = [], joined: string[] = []): Period {
+  return {
+    start: periodStart(index, paydays, paidOn, joined),
+    end: daysBefore(periodStart(index + 1, paydays, paidOn, joined), 1),
+  };
 }
 
-export const periodAt = (date: string, paydays: number[], paidOn: string[] = []): Period =>
-  periodNumber(periodIndex(date, paydays, paidOn), paydays, paidOn);
+export const periodAt = (date: string, paydays: number[], paidOn: string[] = [], joined: string[] = []): Period =>
+  periodNumber(periodIndex(date, paydays, paidOn, joined), paydays, paidOn, joined);
+
+export interface JoinChoice {
+  /** Whether the period already includes the one after it. */
+  joined: boolean;
+  /** The scheduled payday that would stop, or has stopped, starting a period. */
+  payday: string;
+  /** The pay period after it, as it is on its own. */
+  next: Period;
+}
+
+/**
+ * Whether the pay period around `date` is joined with the next one, or could
+ * be. Null when it cannot: only two paydays a month make periods to join, and
+ * one that is already part of a pair is not joined again.
+ */
+export function joinChoice(date: string, paydays: number[], paidOn: string[], joined: string[]): JoinChoice | null {
+  if (paydays.length < 2) return null;
+  const after = periodIndex(date, paydays, paidOn, joined) + 1;
+  const already = isJoined(after, paydays, joined);
+  if (!already && isJoined(after + 1, paydays, joined)) return null;
+  return { joined: already, payday: scheduledPayday(after, paydays), next: periodNumber(after, paydays, paidOn) };
+}
 
 export interface LimitRow {
   category_id: number;

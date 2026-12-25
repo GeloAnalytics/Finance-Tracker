@@ -4,7 +4,7 @@
 // Demo mode has a generated copy in client/src/ts/utils/planner.ts; a client
 // test runs both on the same input.
 
-import { nextMonthlyDate, periodIndex, periodNumber, scheduledPayday } from './budget-math';
+import { isJoined, nextMonthlyDate, periodIndex, periodNumber, scheduledPayday } from './budget-math';
 
 /**
  * Income expected but not yet recorded. A line named Salary stands for the
@@ -16,7 +16,12 @@ export interface PlanItem {
   amount: number;
   /** Which pay period of the month it belongs to; null splits it between them. */
   pay_slot: number | null;
+  /** The whole amount, when only a share of it falls in the period on show. */
+  whole?: number;
 }
+
+/** Something kept for one month; the month being planned when it does not say. */
+type ForMonth<T> = T & { month?: string };
 
 export interface PlanBill {
   id: number;
@@ -44,7 +49,7 @@ export interface PlanDebt {
 
 export interface PlanTransaction {
   id: number;
-  type: 'income' | 'expense';
+  type: 'income' | 'expense' | 'borrowed';
   amount: number;
   category_id: number | null;
   date: string;
@@ -72,12 +77,15 @@ export interface PlanInput {
   today: string;
   paydays: number[];
   paidOn: string[];
-  items: PlanItem[];
+  /** Paydays that carry on the period before them instead of starting one. */
+  joined?: string[];
+  /** For every month in `planMonths`. */
+  items: ForMonth<PlanItem>[];
   bills: PlanBill[];
   debts: PlanDebt[];
   /** The category debt payments are filed under, so its limit covers them. */
   debtCategory: number | null;
-  excluded: Exclusion[];
+  excluded: ForMonth<Exclusion>[];
   transactions: PlanTransaction[];
   limits: PlanLimit[];
 }
@@ -89,11 +97,15 @@ export interface PlanLine {
   name: string;
   date: string | null;
   amount: number;
+  /** Already paid towards a debt's minimum this month. */
+  paid?: number;
   category_id: number | null;
   status: 'paid' | 'due' | 'overdue';
   excluded: boolean;
   /** The period it falls in; null is shared between them. */
   slot: number | null;
+  /** The month it is planned under. */
+  month: string;
 }
 
 export interface PlanPeriod {
@@ -107,7 +119,9 @@ export interface PlanPeriodTotals extends PlanPeriod {
   income: number;
   /** Income recorded in it so far. */
   received: number;
-  /** Expected from the last salary of this payday, when nothing says otherwise. */
+  /** The part of that which is salary. */
+  salary: number;
+  /** Salary not in yet, going by last time, when nothing says otherwise. */
   estimated: number;
   bills: number;
   /** The category limits, less the bills that fall inside them. */
@@ -117,6 +131,8 @@ export interface PlanPeriodTotals extends PlanPeriod {
 
 export interface Plan {
   month: string;
+  /** The months the period on show draws on: two when it joins one's last with the next's first. */
+  months: string[];
   /** The period being looked at. */
   slot: number;
   paydays: number[];
@@ -148,13 +164,18 @@ const lastDay = (month: string) => {
  * falls in, so with paydays on the 15th and 30th the period from 30 December
  * belongs to January.
  */
-export function monthOf(date: string, paydays: number[], paidOn: string[] = []): string {
+export function monthOf(date: string, paydays: number[], paidOn: string[] = [], joined: string[] = []): string {
   if (!paydays.length) return date.slice(0, 7);
-  const { start, end } = periodNumber(periodIndex(date, paydays, paidOn), paydays, paidOn);
+  // A joined period is planned under the month of its first half.
+  const { start, end } = periodNumber(periodIndex(date, paydays, paidOn, joined), paydays, paidOn);
   return middleMonth(start, end);
 }
 
-/** The days a month's plan covers: the month itself, or its pay periods. */
+/** The months whose expected income and left-out bills a month's plan needs. */
+export const planMonths = (month: string, joined: string[] = []): string[] =>
+  (joined.length ? [shiftMonth(month, -1), month, shiftMonth(month, 1)] : [month]);
+
+/** The days a month's plan covers: the month itself, or its pay periods before any are joined. */
 export function planRange(month: string, paydays: number[], paidOn: string[] = []) {
   if (!paydays.length) {
     const from = `${month}-01`;
@@ -191,7 +212,7 @@ export function shareFor(amount: number, at: number | null, slot: number, count:
   return split(amount, count)[slot - 1];
 }
 
-type FoundLine = Omit<PlanLine, 'excluded' | 'slot'> & { slot?: number };
+type FoundLine = Omit<PlanLine, 'excluded' | 'slot' | 'month'> & { slot?: number };
 
 function billLines(input: PlanInput, from: string, to: string, currentSlot: number | undefined) {
   const lines: FoundLine[] = [];
@@ -232,7 +253,7 @@ function debtLines(input: PlanInput, from: string, to: string) {
   const lines: FoundLine[] = [];
   for (const debt of input.debts) {
     const paid = sum(
-      input.transactions.filter((t) => t.debt_id === debt.id && t.date >= from && t.date <= to),
+      input.transactions.filter((t) => t.type === 'expense' && t.debt_id === debt.id && t.date >= from && t.date <= to),
       (t) => t.amount,
     );
     // A debt paid off within the month still belongs to it.
@@ -242,87 +263,222 @@ function debtLines(input: PlanInput, from: string, to: string) {
     if (amount <= 0) continue;
     const date = debt.due_date ? dayInRange(debt.due_date, from, to) : null;
     lines.push({
-      source: 'debt', ref_id: debt.id, kind: 'debt', name: debt.name, date, amount, category_id: input.debtCategory,
+      source: 'debt', ref_id: debt.id, kind: 'debt', name: debt.name, date, amount, paid, category_id: input.debtCategory,
       status: paid >= amount ? 'paid' : date && date < input.today ? 'overdue' : 'due',
     });
   }
   return lines;
 }
 
+/** One pay period of one month, on its own or as half of a joined pair. */
+interface Part {
+  index: number;
+  month: string;
+  slot: number;
+  count: number;
+}
+
+interface Span extends PlanPeriod {
+  parts: Part[];
+}
+
 /**
- * The salary each payday brought last time, by period slot. Periods are told
- * apart by which of the month's paydays opens them.
+ * The salary still to expect in each period, going by last time. Periods are
+ * told apart by which of the month's paydays opens them.
  */
-function lastSalaries(input: PlanInput, periods: PlanPeriod[]): number[] {
-  const { paydays, paidOn } = input;
-  const salaries = input.transactions.filter((t) => t.type === 'income' && t.is_salary && t.date <= input.today);
-  if (!paydays.length) {
-    const month = salaries.map((t) => t.date.slice(0, 7)).sort().pop();
-    return [month ? sum(salaries.filter((t) => t.date.startsWith(month)), (t) => t.amount) : 0];
+function expectedSalaries(input: PlanInput, spans: Span[]): number[] {
+  const { paydays, paidOn, today, joined = [] } = input;
+  const total = (list: { amount: number }[]) => sum(list, (t) => t.amount);
+  const salaries = input.transactions.filter((t) => t.type === 'income' && t.is_salary)
+    .map((t) => ({ amount: t.amount, date: t.date, index: periodIndex(t.date, paydays, paidOn), lone: false }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const here = periodIndex(today, paydays, paidOn);
+  const within = (index: number) => salaries.filter((t) => t.index === index);
+
+  if (paydays.length > 1) {
+    // Two salaries that arrive together in a joined period are one for each
+    // half. A lone one may stand for both, so it is a last resort to go by.
+    const pairs = new Map<number, typeof salaries>();
+    for (const t of salaries) {
+      const first = isJoined(t.index, paydays, joined) ? t.index - 1 : t.index;
+      if (isJoined(first + 1, paydays, joined)) pairs.set(first, [...(pairs.get(first) ?? []), t]);
+    }
+    for (const [first, pair] of pairs) {
+      pair.forEach((t, i) => {
+        t.index = i ? first + 1 : first;
+        t.lone = pair.length === 1;
+      });
+    }
+    const past = salaries.filter((t) => t.date <= today);
+    const lastTime = (index: number, before = Infinity) => {
+      const same = past.filter((t) => (t.index - index) % paydays.length === 0 && t.index < before);
+      const sure = same.filter((t) => !t.lone);
+      const known = sure.length ? sure : same;
+      const latest = Math.max(...known.map((t) => t.index));
+      // Salary paid in two parts within one period is added together.
+      return total(known.filter((t) => t.index === latest));
+    };
+    return spans.map(({ parts }) => {
+      const [first, second] = parts.map((p) => p.index);
+      if (second === undefined) return first < here || within(first).length ? 0 : lastTime(first);
+      const arrived = [...within(first), ...within(second)];
+      const later = lastTime(second, first);
+      if (!arrived.length) return round(lastTime(first, first) + later);
+      if (arrived.length > 1 || today > scheduledPayday(second, paydays)) return 0;
+      // One entry may hold both salaries, so a small difference is not a missing one.
+      const rest = round(lastTime(first, first) + later - total(arrived));
+      return rest >= later / 2 ? Math.max(rest, 0) : 0;
+    });
   }
-  const dated = salaries.map((t) => ({ amount: t.amount, index: periodIndex(t.date, paydays, paidOn) }));
-  return periods.map((period) => {
-    const payday = periodIndex(period.start, paydays, paidOn) % paydays.length;
-    const same = dated.filter((t) => t.index % paydays.length === payday);
-    const latest = Math.max(...same.map((t) => t.index));
-    // Salary paid in two parts within one period is added together.
-    return sum(same.filter((t) => t.index === latest), (t) => t.amount);
+
+  // One period a month can still hold two salaries. With only some of them in,
+  // the rest are expected until the day they came last month has passed.
+  const current = within(here);
+  const before = within(Math.max(...salaries.filter((t) => t.index < here).map((t) => t.index)));
+  const rest = !current.length ? before
+    : before.slice(current.length).filter((t) =>
+      t.index === here - 1 && nextMonthlyDate(t.date, Number(t.date.slice(8, 10))) >= today);
+  return spans.map(({ parts: [{ index }] }) => {
+    if (index < here) return 0;
+    return total(index === here ? rest : [...current, ...rest].slice(within(index).length));
   });
 }
 
 const isSalaryLine = (item: PlanItem) => /salary/i.test(item.name);
 
-export function buildPlan(input: PlanInput): Plan {
-  const { from, to, periods } = planRange(input.month, input.paydays, input.paidOn);
-  const within = (date: string, p: PlanPeriod) => date >= p.start && date <= p.end;
-  const bills = billLines(input, from, to, periods.find((p) => within(input.today, p))?.slot);
-  const excluded = new Set(input.excluded.map((e) => `${e.source}:${e.ref_id}`));
-  const lines: PlanLine[] = [...bills.lines, ...debtLines(input, from, to)]
-    .map((line) => ({
+/** One month as it is before any of its periods are joined. */
+function planMonth(input: PlanInput, month: string) {
+  const { from, to, periods } = planRange(month, input.paydays, input.paidOn);
+  const slotOf = (date: string) => periods.find((p) => date >= p.start && date <= p.end)?.slot;
+  const bills = billLines(input, from, to, slotOf(input.today));
+  const own = <T extends { month?: string }>(rows: T[]) => rows.filter((row) => (row.month ?? input.month) === month);
+  const excluded = new Set(own(input.excluded).map((e) => `${e.source}:${e.ref_id}`));
+  return {
+    periods,
+    undated: bills.undated,
+    items: own(input.items).map(({ id, name, amount, pay_slot }): PlanItem => ({ id, name, amount, pay_slot })),
+    lines: [...bills.lines, ...debtLines(input, from, to)].map((line): PlanLine => ({
       ...line,
       excluded: excluded.has(`${line.source}:${line.ref_id}`),
-      slot: line.slot ?? periods.find((p) => line.date !== null && within(line.date, p))?.slot ?? null,
-    }))
-    .sort((a, b) => (a.date ?? '9999').localeCompare(b.date ?? '9999') || a.name.localeCompare(b.name));
+      slot: line.slot ?? (line.date === null ? null : slotOf(line.date) ?? null),
+      month,
+    })),
+  };
+}
 
-  const salaries = lastSalaries(input, periods);
-  const totals = periods.map((period, i): PlanPeriodTotals => {
-    const share = (amount: number, at: number | null) => shareFor(amount, at, period.slot, periods.length);
-    const income = input.transactions.filter((t) => t.type === 'income' && within(t.date, period));
+export function buildPlan(input: PlanInput): Plan {
+  const { paydays, paidOn, joined = [] } = input;
+  const months = new Map<string, ReturnType<typeof planMonth>>();
+  const planOf = (month: string) => {
+    if (!months.has(month)) months.set(month, planMonth(input, month));
+    return months.get(month)!;
+  };
+  const partAt = (index: number): Part => {
+    const { start, end } = periodNumber(index, paydays, paidOn);
+    const month = paydays.length ? middleMonth(start, end) : start.slice(0, 7);
+    const { periods } = planOf(month);
+    return { index, month, slot: periods.find((p) => p.start === start)?.slot ?? 1, count: periods.length };
+  };
+
+  // The month's periods, with a joined pair as one even where half of it
+  // belongs to the month before or after.
+  const own = planOf(input.month);
+  const spans: Span[] = [];
+  for (const period of own.periods) {
+    const index = periodIndex(period.start, paydays, paidOn);
+    const first = isJoined(index, paydays, joined) ? index - 1 : index;
+    if (spans.some((s) => s.parts[0].index === first)) continue;
+    const parts = [partAt(first), ...(isJoined(first + 1, paydays, joined) ? [partAt(first + 1)] : [])];
+    spans.push({
+      slot: spans.length + 1,
+      start: periodNumber(first, paydays, paidOn).start,
+      end: periodNumber(parts[parts.length - 1].index, paydays, paidOn).end,
+      parts,
+    });
+  }
+
+  /** The lines that fall in a span, each with the share of it that does. */
+  const linesIn = ({ parts }: Span) => {
+    const seen = new Set<string>();
+    return parts.flatMap((part) => planOf(part.month).lines.flatMap((line) => {
+      const share = shareFor(line.amount, line.slot, part.slot, part.count);
+      // An overdue bill from the first half is listed again under the second.
+      const key = `${line.source}:${line.ref_id}:${line.date}`;
+      if (share <= 0 || (line.date !== null && line.month !== parts[0].month && seen.has(key))) return [];
+      seen.add(key);
+      return [{ line, share }];
+    }));
+  };
+  const itemsIn = ({ parts }: Span) => parts.flatMap((part) => planOf(part.month).items
+    .map((item) => ({ item, share: shareFor(item.amount, item.pay_slot, part.slot, part.count) })));
+
+  const salaries = expectedSalaries(input, spans);
+  const totals = spans.map((span, i): PlanPeriodTotals => {
+    const { slot, start, end } = span;
+    const within = (date: string) => date >= start && date <= end;
+    const income = input.transactions.filter((t) => t.type === 'income' && within(t.date));
     const received = sum(income, (t) => t.amount);
     const salaryIn = sum(income.filter((t) => t.is_salary), (t) => t.amount);
-    const salaryTyped = sum(input.items.filter(isSalaryLine), (item) => share(item.amount, item.pay_slot));
-    const otherTyped = sum(input.items.filter((i) => !isSalaryLine(i)), (item) => share(item.amount, item.pay_slot));
-    const over = period.end < input.today;
-    const estimated = !over && !salaryTyped && !salaryIn ? salaries[i] : 0;
+    const items = itemsIn(span);
+    const salaryTyped = sum(items.filter(({ item }) => isSalaryLine(item)), ({ share }) => share);
+    const otherTyped = sum(items.filter(({ item }) => !isSalaryLine(item)), ({ share }) => share);
+    const over = end < input.today;
+    const estimated = !over && !salaryTyped ? salaries[i] : 0;
     // A period that is over had what it had. Otherwise each part counts what is
     // expected until more than that has come in.
     const coming = over ? received
       : round(Math.max(salaryTyped, salaryIn) + estimated + Math.max(otherTyped, received - salaryIn));
 
     const byCategory = new Map<number | null, number>();
-    for (const line of lines) {
-      if (!line.excluded) byCategory.set(line.category_id, (byCategory.get(line.category_id) ?? 0) + share(line.amount, line.slot));
+    for (const { line, share } of linesIn(span)) {
+      if (!line.excluded) byCategory.set(line.category_id, (byCategory.get(line.category_id) ?? 0) + share);
     }
     const due = sum([...byCategory.values()], (amount) => amount);
     // One limit a category per period; a later one replaces an earlier.
     const limits = new Map<number, number>();
     for (const limit of [...input.limits].sort((a, b) => a.date.localeCompare(b.date))) {
-      if (within(limit.date, period)) limits.set(limit.category_id, limit.amount);
+      if (within(limit.date)) limits.set(limit.category_id, limit.amount);
     }
     const everyday = sum([...limits], ([category, amount]) => Math.max(amount - (byCategory.get(category) ?? 0), 0));
 
-    return { ...period, income: coming, received, estimated, bills: due, everyday, left: round(coming - due - everyday) };
+    return {
+      slot, start, end, income: coming, received, salary: salaryIn, estimated, bills: due, everyday,
+      left: round(coming - due - everyday),
+    };
   });
+
+  const shown = spans.find((s) => input.date >= s.start && input.date <= s.end) ?? spans[0];
+  const [first, second] = shown.parts;
+  const crossing = second !== undefined && second.month !== first.month;
+  let { items, lines } = own;
+  if (crossing) {
+    // The first half's month as it is, and the second half's share of the next.
+    const present = linesIn(shown).filter(({ line }) => line.month === second.month);
+    const again = new Set(present.map(({ line }) => `${line.source}:${line.ref_id}:${line.date}`));
+    lines = [
+      ...planOf(first.month).lines.filter((l) => l.date === null || !again.has(`${l.source}:${l.ref_id}:${l.date}`)),
+      ...present.map(({ line, share }) => ({ ...line, amount: share, slot: shown.slot })),
+    ];
+    items = [
+      ...planOf(first.month).items,
+      ...itemsIn({ ...shown, parts: [second] }).filter(({ share }) => share > 0).map(({ item, share }) => ({
+        ...item, amount: share, pay_slot: shown.slot, ...(share === item.amount ? {} : { whole: item.amount }),
+      })),
+    ];
+  } else if (spans.length < own.periods.length) {
+    // Both halves are this month's, so everything in it falls in the one period.
+    lines = lines.map((line) => ({ ...line, slot: 1 }));
+  }
 
   return {
     month: input.month,
-    slot: periods.find((p) => within(input.date, p))?.slot ?? 1,
-    paydays: input.paydays,
+    months: crossing ? [first.month, second.month] : [input.month],
+    slot: shown.slot,
+    paydays,
     periods: totals,
-    items: input.items,
-    lines,
-    undated: bills.undated,
+    items,
+    lines: [...lines].sort((a, b) => (a.date ?? '9999').localeCompare(b.date ?? '9999') || a.name.localeCompare(b.name)),
+    undated: own.undated,
   };
 }
 
@@ -335,7 +491,10 @@ export function buildPlan(input: PlanInput): Plan {
 export function usualLimits(input: PlanInput): PlanLimit[] {
   const plan = buildPlan(input);
   const period = plan.periods[plan.slot - 1];
-  const count = plan.periods.length;
+  // A joined period takes two shares of the month.
+  const scheduled = periodIndex(period.start, input.paydays, input.paidOn);
+  const shares = isJoined(scheduled + 1, input.paydays, input.joined ?? []) ? 2 : 1;
+  const count = Math.max(input.paydays.length, 1);
 
   const current = input.today.slice(0, 7);
   const earliest = `${shiftMonth(current, -3)}-01`;
@@ -352,15 +511,15 @@ export function usualLimits(input: PlanInput): PlanLimit[] {
   }
 
   const limited = new Set(input.limits.filter((l) => l.date >= period.start && l.date <= period.end).map((l) => l.category_id));
-  const date = scheduledPayday(periodIndex(period.start, input.paydays, input.paidOn), input.paydays);
+  const date = scheduledPayday(scheduled, input.paydays);
   const limits: PlanLimit[] = [];
   for (const [category_id, total] of spending) {
     if (limited.has(category_id)) continue;
     const bills = sum(
       plan.lines.filter((l) => !l.excluded && l.category_id === category_id),
-      (l) => shareFor(l.amount, l.slot, period.slot, count),
+      (l) => shareFor(l.amount, l.slot, period.slot, plan.periods.length),
     );
-    const amount = round(Math.round(total / months / count) + bills);
+    const amount = round(Math.round((total * shares) / months / count) + bills);
     if (amount > 0) limits.push({ category_id, amount, date });
   }
   return limits;

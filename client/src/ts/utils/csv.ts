@@ -1,3 +1,4 @@
+import { entryCategory } from './entry.js';
 import type { Transaction } from '../types.js';
 
 // Spreadsheet apps run a cell starting with these as a formula.
@@ -14,7 +15,7 @@ export function transactionsToCsv(transactions: Transaction[]): string {
     t.id,
     t.date ? t.date.slice(0, 10) : '',
     t.type,
-    csvText(t.category_name || 'Uncategorized'),
+    csvText(entryCategory(t).name),
     csvText(t.description || ''),
     t.amount.toFixed(2),
   ]);

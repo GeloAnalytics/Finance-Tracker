@@ -56,7 +56,7 @@ export function mountPlanCards(onPickPeriod: (date: string) => void, onChange: (
   const renderStats = (shown: Plan, freeToSpend: number | null) => {
     const period = periodOnShow(shown);
     const over = period.end < todayString();
-    const coming = period.estimated
+    const coming = period.estimated && !period.received
       ? 'Expected from your last salary'
       : over || (period.received && period.received >= period.income) ? 'Received'
         : period.received ? `${peso(period.received)} received so far`
@@ -115,7 +115,7 @@ export function mountPlanCards(onPickPeriod: (date: string) => void, onChange: (
         </div>
         <span class="amount">${peso(amount)}</span>
         <div class="row-end">
-          <button type="button" class="btn btn-ghost btn-sm" data-leave="${line.source}:${line.ref_id}" data-excluded="${line.excluded}"
+          <button type="button" class="btn btn-ghost btn-sm" data-leave="${line.source}:${line.ref_id}:${line.month}" data-excluded="${line.excluded}"
             aria-label="${line.excluded ? 'Count' : 'Leave out'} ${escapeHtml(line.name)}">${line.excluded ? 'Count it' : 'Leave out'}</button>
         </div>
       </div>`;
@@ -146,7 +146,7 @@ export function mountPlanCards(onPickPeriod: (date: string) => void, onChange: (
         <div class="row-title">${escapeHtml(item.name)}</div>
         <div class="row-meta">
           <span>Expected</span>
-          ${amount === item.amount ? '' : `<span>${peso(item.amount)} shared between pay periods</span>`}
+          ${amount === (item.whole ?? item.amount) ? '' : `<span>${peso(item.whole ?? item.amount)} shared between pay periods</span>`}
         </div>
       </div>
       <span class="amount">${peso(amount)}</span>
@@ -164,11 +164,11 @@ export function mountPlanCards(onPickPeriod: (date: string) => void, onChange: (
       <div class="plan-line">
         <div class="plan-main">
           <div class="row-title">Salary</div>
-          <div class="row-meta"><span>The same as last time</span></div>
+          <div class="row-meta"><span>${period.salary ? 'The rest of it, as last time' : 'The same as last time'}</span></div>
         </div>
         <span class="amount">${peso(period.estimated)}</span>
         <div class="row-end">
-          <button type="button" class="icon-btn" data-estimate="${period.estimated}" aria-label="Change the expected salary" title="Change">${icon('edit')}</button>
+          <button type="button" class="icon-btn" data-estimate="${period.salary + period.estimated}" aria-label="Change the expected salary" title="Change">${icon('edit')}</button>
         </div>
       </div>` : '';
     const received = period.received ? `
@@ -222,10 +222,10 @@ export function mountPlanCards(onPickPeriod: (date: string) => void, onChange: (
   el('plan-bills').addEventListener('click', (e) => {
     const button = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-leave]');
     if (!button || !plan) return;
-    const [source, id] = button.dataset.leave!.split(':');
+    const [source, id, month] = button.dataset.leave!.split(':');
     button.disabled = true;
     void run(() => api.setPlanExcluded({
-      month: plan!.month, source: source as 'bill' | 'debt', ref_id: Number(id), excluded: button.dataset.excluded !== 'true',
+      month, source: source as 'bill' | 'debt', ref_id: Number(id), excluded: button.dataset.excluded !== 'true',
     }), 'Failed to save that');
   });
 
@@ -236,7 +236,7 @@ export function mountPlanCards(onPickPeriod: (date: string) => void, onChange: (
     if (estimate) fillForm('Salary', Number(estimate), null);
     else if (edit) {
       const item = plan.items.find((i) => i.id === Number(edit));
-      if (item) fillForm(item.name, item.amount, item.id);
+      if (item) fillForm(item.name, item.whole ?? item.amount, item.id);
     } else if (remove) {
       if (confirm('Remove this expected income?')) void run(() => api.deletePlanItem(Number(remove)), 'Failed to remove the line');
     } else if (button.id === 'income-cancel') {

@@ -187,6 +187,8 @@ describe('demo money planning', () => {
     const after = await mockApi.withdrawSavings(goal.id, 100);
     expect(after.current_amount).toBe(goal.current_amount - 100);
     expect(await balance()).toBeCloseTo(before + 100);
+    const plan = await mockApi.getPlan();
+    expect(plan.periods[plan.slot - 1].received, 'not income in the plan').toBe((await mockApi.getDashboard()).monthly_income);
     await expect(mockApi.withdrawSavings(goal.id, goal.target_amount * 10)).rejects.toThrow();
   });
 
@@ -199,6 +201,34 @@ describe('demo money planning', () => {
     const { copied } = await mockApi.copyBudgets(next);
     expect(copied).toBeGreaterThan(0);
     expect((await mockApi.copyBudgets(next)).copied).toBe(0);
+  });
+
+  it('adds borrowed money to the balance and a debt, never to income', async () => {
+    const before = await mockApi.getDashboard();
+    const walletsBefore = await mockApi.getWallets();
+    const debts = async () => (await mockApi.getDebts()).data;
+    const known = (await debts()).length;
+    const loan = await mockApi.createTransaction(
+      { type: 'borrowed', amount: 2500, category_id: 1, description: 'GLoan', new_debt: true });
+    expect(loan.category_id).toBeNull();
+    const after = await mockApi.getDashboard();
+    expect(after.total_balance).toBe(before.total_balance + 2500);
+    expect((await mockApi.getWallets()).total).toBe(walletsBefore.total + 2500);
+    expect(after).toMatchObject({ monthly_income: before.monthly_income, monthly_expenses: before.monthly_expenses,
+      monthly_borrowed: 2500, budget_income: before.budget_income });
+    expect(after.overall.net_worth).toBeLessThanOrEqual(before.overall.net_worth);
+    const listed = (await debts()).find((d) => d.id === loan.debt_id);
+    expect(listed).toMatchObject({ name: 'GLoan', total_amount: 2500, current_balance: 2500 });
+
+    const more = await mockApi.createTransaction(
+      { type: 'borrowed', amount: 500, category_id: null, description: 'More', debt_id: loan.debt_id! });
+    await mockApi.payDebt(loan.debt_id!, 1000);
+    expect((await debts()).find((d) => d.id === loan.debt_id)).toMatchObject({ total_amount: 3000, current_balance: 2000 });
+    await mockApi.deleteTransaction(more.id);
+    expect((await debts()).find((d) => d.id === loan.debt_id)).toMatchObject({ total_amount: 2500, current_balance: 1500 });
+    // With nothing borrowed any more there is no debt to list.
+    await mockApi.updateTransaction(loan.id, { type: 'income', category_id: 1 });
+    expect((await debts()).length).toBe(known);
   });
 
   it('counts income and spending by pay period once paydays are set', async () => {

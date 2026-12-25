@@ -3,7 +3,7 @@
 
 import { demoSection, getDemoData, saveDemoData } from '../../demo/mock-store.js';
 import { todayString } from '../../utils/date.js';
-import { buildPlan, monthOf, usualLimits, type Exclusion, type PlanBill, type PlanInput } from '../../utils/planner.js';
+import { buildPlan, monthOf, planMonths, usualLimits, type Exclusion, type PlanBill, type PlanInput } from '../../utils/planner.js';
 import type { CreatePlanItemDTO, PlanExclusionDTO, PlanItem, UpdatePlanItemDTO } from './types.js';
 
 export interface PlannerDemo {
@@ -16,28 +16,33 @@ export interface PlannerDemo {
 const delay = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));
 const store = () => demoSection<PlannerDemo>('planner', () => ({ items: [], excluded: [], nextId: 10 }));
 
-function input(date: string): PlanInput {
+export function planInput(date: string): PlanInput {
   const data = getDemoData() as ReturnType<typeof getDemoData> & { bills?: PlanBill[] };
   const salary = new Set(data.categories.filter((c) => c.name.toLowerCase() === 'salary').map((c) => c.id));
+  const savings = new Set(data.categories.filter((c) => c.budget_group === 'savings').map((c) => c.id));
   const paydays = data.paydays ?? [];
+  const joined = data.joinedPaydays ?? [];
   const paidOn = data.transactions.filter((t) => t.type === 'income' && salary.has(t.category_id!)).map((t) => t.date);
-  const month = monthOf(date, paydays, paidOn);
+  const month = monthOf(date, paydays, paidOn, joined);
+  const months = planMonths(month, joined);
   return {
     month,
     date,
     today: todayString(),
     paydays,
     paidOn,
+    joined,
     items: store().items
-      .filter((i) => i.month === month && i.kind === 'income')
-      .map(({ id, name, amount, pay_slot }) => ({ id, name, amount, pay_slot })),
+      .filter((i) => months.includes(i.month) && i.kind === 'income')
+      .map(({ id, name, amount, pay_slot, month }) => ({ id, name, amount, pay_slot, month })),
     bills: data.bills ?? [],
     debts: data.debts,
     debtCategory: data.categories
       .filter((c) => c.budget_group === 'debt_payments')
       .sort((a, b) => Number(b.name === 'Debt Payment') - Number(a.name === 'Debt Payment') || a.id - b.id)[0]?.id ?? null,
-    excluded: store().excluded.filter((e) => e.month === month),
-    transactions: data.transactions.map((t) => ({
+    excluded: store().excluded.filter((e) => months.includes(e.month)),
+    // Money back out of savings is not income.
+    transactions: data.transactions.filter((t) => t.type !== 'income' || !savings.has(t.category_id!)).map((t) => ({
       id: t.id, type: t.type, amount: t.amount, category_id: t.category_id, date: t.date,
       debt_id: t.debt_id ?? null, is_salary: salary.has(t.category_id!),
     })),
@@ -59,7 +64,7 @@ const shown = ({ id, name, amount, pay_slot }: PlanItem): PlanItem => ({ id, nam
 export const mockPlannerApi = {
   getPlan: async (date?: string) => {
     await delay();
-    return structuredClone(buildPlan(input(date || todayString())));
+    return structuredClone(buildPlan(planInput(date || todayString())));
   },
   createPlanItem: async (data: CreatePlanItemDTO): Promise<PlanItem> => {
     await delay();
@@ -95,7 +100,7 @@ export const mockPlannerApi = {
   },
   fillLimits: async (date: string) => {
     await delay();
-    const plan = input(date);
+    const plan = planInput(date);
     const limits = usualLimits(plan);
     const data = getDemoData();
     for (const limit of limits) {

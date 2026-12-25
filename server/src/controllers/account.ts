@@ -66,7 +66,7 @@ export async function exportAccount(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
     const account = await pool.query(
-      'SELECT id, username, email, role, pay_days, created_at FROM users WHERE id = $1',
+      'SELECT id, username, email, role, pay_days, joined_paydays::text[] AS joined_paydays, created_at FROM users WHERE id = $1',
       [userId]
     );
     const data: Record<string, unknown[]> = {};

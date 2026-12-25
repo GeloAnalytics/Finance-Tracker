@@ -2,72 +2,14 @@ import { Request, Response } from 'express';
 import pool from '../../db/connection';
 import { userIdOf } from '../../utils/user';
 import { getToday } from '../../utils/dates';
-import { loadSchedule, LIMIT_DATE } from '../../services/reserved';
-import { periodNumber, periodIndex } from '../../services/budget-math';
-import { buildPlan, monthOf, planRange, shiftMonth, usualLimits, PlanInput } from '../../services/planner';
+import { periodAt } from '../../services/budget-math';
+import { buildPlan, usualLimits } from '../../services/planner';
+import { loadPlanInputs } from '../../services/plan-data';
 import { saveLimit } from '../../controllers/budgets';
-import { visibleCategories } from '../../services/categories';
 
 const money = (value: unknown) => Number(value ?? 0);
 const ITEM_COLUMNS = 'id, name, amount, pay_slot';
 const item = (row: any) => ({ ...row, amount: money(row.amount) });
-
-/** Everything needed to plan the month holding the pay period around `date`. */
-async function loadPlanInput(userId: number, date: string, today: string): Promise<PlanInput> {
-  const { paydays, paidOn } = await loadSchedule(userId);
-  const month = monthOf(date, paydays, paidOn);
-  const { from, to } = planRange(month, paydays, paidOn);
-  // Far enough back for the usual monthly spending and the last salary.
-  const recent = `${shiftMonth(today.slice(0, 7), -4)}-01`;
-  const [items, bills, debts, excluded, transactions, limits, debtCategory] = await Promise.all([
-    pool.query(
-      `SELECT ${ITEM_COLUMNS} FROM plan_items WHERE user_id = $1 AND month = $2 AND kind = 'income' ORDER BY id`,
-      [userId, month]
-    ),
-    pool.query(
-      `SELECT id, item_type, name, amount, TO_CHAR(due_date, 'YYYY-MM-DD') AS due_date, category_id, status,
-              repeat_monthly, repeat_day, repeat_left, paid_transaction_id
-         FROM bills_and_items WHERE user_id = $1`,
-      [userId]
-    ),
-    pool.query('SELECT id, name, current_balance, minimum_payment, due_date, is_active FROM debts WHERE user_id = $1', [userId]),
-    pool.query('SELECT source, ref_id FROM plan_exclusions WHERE user_id = $1 AND month = $2', [userId, month]),
-    pool.query(
-      `SELECT t.id, t.type, t.amount, t.category_id, TO_CHAR(t.date, 'YYYY-MM-DD') AS date, t.debt_id,
-              COALESCE(LOWER(c.name) = 'salary', FALSE) AS is_salary
-         FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
-        WHERE t.user_id = $1 AND t.date >= $2::date`,
-      [userId, from < recent ? from : recent]
-    ),
-    pool.query(
-      `SELECT category_id, amount, TO_CHAR(${LIMIT_DATE}, 'YYYY-MM-DD') AS date FROM budgets
-        WHERE user_id = $1 AND ${LIMIT_DATE} BETWEEN $2::date AND $3::date`,
-      [userId, from, to]
-    ),
-    // The one paying a debt files under: see categoryForGroup.
-    pool.query(
-      `SELECT id FROM categories WHERE ${visibleCategories('$1')} AND budget_group = 'debt_payments'
-        ORDER BY (name = 'Debt Payment') DESC, id LIMIT 1`,
-      [userId]
-    ),
-  ]);
-  return {
-    month,
-    date,
-    today,
-    paydays,
-    paidOn,
-    items: items.rows.map(item),
-    bills: bills.rows.map((row: any) => ({ ...row, amount: money(row.amount) })),
-    debts: debts.rows.map((row: any) => ({
-      ...row, current_balance: money(row.current_balance), minimum_payment: money(row.minimum_payment),
-    })),
-    debtCategory: debtCategory.rows[0]?.id ?? null,
-    excluded: excluded.rows,
-    transactions: transactions.rows.map((row: any) => ({ ...row, amount: money(row.amount) })),
-    limits: limits.rows.map((row: any) => ({ ...row, amount: money(row.amount) })),
-  };
-}
 
 // GET /api/planner?date= (any day in the wanted pay period; today if none)
 export async function getPlan(req: Request, res: Response) {
@@ -75,7 +17,8 @@ export async function getPlan(req: Request, res: Response) {
     const today = getToday(req);
     const asked = typeof req.query.date === 'string' ? req.query.date : '';
     const date = /^\d{4}-\d{2}-\d{2}$/.test(asked) && !Number.isNaN(Date.parse(asked)) ? asked : today;
-    res.json(buildPlan(await loadPlanInput(userIdOf(req), date, today)));
+    const [input] = await loadPlanInputs(userIdOf(req), [date], today);
+    res.json(buildPlan(input));
   } catch (err: any) {
     console.error('Error building plan:', err.message);
     res.status(500).json({ error: 'Failed to load the plan' });
@@ -154,10 +97,11 @@ export async function setExcluded(req: Request, res: Response) {
 export async function fillLimits(req: Request, res: Response) {
   try {
     const userId = userIdOf(req);
-    const input = await loadPlanInput(userId, req.body.date, getToday(req));
+    const [input] = await loadPlanInputs(userId, [req.body.date], getToday(req));
     const limits = usualLimits(input);
     for (const limit of limits) {
-      const period = periodNumber(periodIndex(limit.date, input.paydays, input.paidOn), input.paydays, input.paidOn);
+      const { paydays, paidOn, joined } = input;
+      const period = periodAt(limit.date, paydays, paidOn, joined);
       await saveLimit(userId, limit.category_id, limit.amount, period, limit.date, null);
     }
     res.json({ added: limits.length });

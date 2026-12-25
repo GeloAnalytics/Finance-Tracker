@@ -8,15 +8,17 @@
 import { getDemoData, saveDemoData } from './mock-store.js';
 import { moneyMockApi, demoReserves, demoWallets, openingTotal } from './mock-money.js';
 import {
-  categoryStates, nextMonthlyDate, periodAt, periodIndex, periodNumber, periodStart, reservedTotals, scheduledPayday,
+  categoryStates, joinChoice, nextMonthlyDate, periodAt, periodIndex, periodNumber, periodStart, reservedTotals, scheduledPayday,
   type CategoryState,
 } from '../utils/budget-math.js';
 import { findBestResponse } from './financial-literacy.js';
 import { moduleMockApi } from '../modules/registry-api.js';
-import type { PlannerDemo } from '../modules/planner/mock.js';
+import { planInput, type PlannerDemo } from '../modules/planner/mock.js';
 import { todayString, addDays } from '../utils/date.js';
 import { calculatePayoff } from '../utils/payoff.js';
 import { buildInsights } from '../utils/insights.js';
+import { buildOutlook } from '../utils/outlook.js';
+import { buildPlan } from '../utils/planner.js';
 import type { DemoTransaction, DemoDebt, DemoSavingsGoal } from './mock-data.js';
 import type {
   Category,
@@ -87,7 +89,7 @@ function billPaidBy(transactionId: number): BillItem | undefined {
 /** How much a transaction counts towards what it is linked to (negative: taken out). */
 function paymentEffect(tx: DemoTransaction): number {
   if (tx.savings_goal_id) return tx.type === 'expense' ? tx.amount : -tx.amount;
-  return tx.type === 'expense' ? tx.amount : 0;
+  return tx.type === 'expense' ? tx.amount : tx.type === 'borrowed' ? -tx.amount : 0;
 }
 
 /** A linked payment's effect changed by `delta`; applies that change. */
@@ -95,7 +97,18 @@ function applyPaymentChange(tx: DemoTransaction, delta: number): void {
   if (!delta) return;
   const store = getDemoData();
   const debt = store.debts.find((d) => d.id === tx.debt_id);
-  if (debt) {
+  if (debt && tx.type === 'borrowed') {
+    // More or less was borrowed, so what the debt started at moves as well.
+    const balance = Math.max(debt.current_balance - delta, 0);
+    if (debt.total_amount - delta <= 0 && balance === 0) {
+      store.debts = store.debts.filter((d) => d.id !== debt.id);
+      for (const t of store.transactions) if (t.debt_id === debt.id) t.debt_id = null;
+    } else {
+      debt.total_amount = Math.max(debt.total_amount - delta, balance, 0.01);
+      debt.current_balance = balance;
+      debt.is_active = balance > 0;
+    }
+  } else if (debt) {
     debt.current_balance = Math.max(debt.current_balance - delta, 0);
     debt.total_amount = Math.max(debt.total_amount, debt.current_balance);
     debt.is_active = debt.current_balance > 0;
@@ -156,6 +169,7 @@ function toSavingsGoal(g: DemoSavingsGoal): SavingsGoal {
 }
 
 const demoPaydays = (): number[] => getDemoData().paydays ?? [];
+const demoJoined = (): string[] => getDemoData().joinedPaydays ?? [];
 
 /** Days salary was recorded, which is when an early pay period starts. */
 const demoPaidOn = (): string[] => getDemoData().transactions
@@ -178,14 +192,21 @@ async function getDashboard(): Promise<DashboardData> {
 
   let totalIncome = 0, totalExpenses = 0, totalSaved = 0;
   const opening = openingTotal();
+  let totalBorrowed = 0, monthlyBorrowed = 0;
   let monthlyIncome = 0, monthlyExpenses = 0, monthlySaved = 0, budgetIncome = 0;
   const trendMap: Record<string, { income: number; expenses: number; saved: number }> = {};
   const today = todayString(now);
-  const index = periodIndex(today, paydays, paidOn);
-  const period = periodNumber(index, paydays, paidOn);
-  const trendStart = periodStart(index - 5, paydays, paidOn);
+  const index = periodIndex(today, paydays, paidOn, demoJoined());
+  const period = periodNumber(index, paydays, paidOn, demoJoined());
+  const trendStart = periodStart(index - 5, paydays, paidOn, demoJoined());
 
   for (const t of data.transactions) {
+    // In the balance, but never income.
+    if (t.type === 'borrowed') {
+      totalBorrowed += t.amount;
+      if (t.date >= period.start && t.date <= period.end) monthlyBorrowed += t.amount;
+      continue;
+    }
     // Money filed under a savings category is set aside, not spent; income
     // filed there is that money coming back out.
     const inSavings = categoryById(t.category_id)?.budget_group === 'savings';
@@ -203,7 +224,7 @@ async function getDashboard(): Promise<DashboardData> {
     }
 
     if (t.date >= trendStart) {
-      const key = periodAt(t.date, paydays, paidOn).start;
+      const key = periodAt(t.date, paydays, paidOn, demoJoined()).start;
       if (!trendMap[key]) trendMap[key] = { income: 0, expenses: 0, saved: 0 };
       trendMap[key][kind] += amount;
     }
@@ -231,13 +252,15 @@ async function getDashboard(): Promise<DashboardData> {
     .reduce((sum, d) => sum + (d.minimum_payment > 0
       ? Math.min(d.minimum_payment, d.current_balance)
       : d.current_balance * 0.05), 0);
-  const balance = opening + totalIncome - totalExpenses - totalSaved;
+  const cash = opening + totalIncome + totalBorrowed - totalExpenses;
+  const balance = cash - totalSaved;
+  const setAside = demoReserves().reduce((sum, r) => sum + r.amount, 0);
   const reserved = reservedTotals(
     demoStates(today),
     pendingBills
       .filter((b: BillItem) => !!b.due_date && b.due_date <= today)
       .map((b: BillItem) => ({ category_id: b.category_id, amount: b.amount })),
-    demoReserves().reduce((sum, r) => sum + r.amount, 0),
+    setAside,
   );
   const dueDebts = data.debts
     .filter((d) => d.is_active && d.current_balance > 0 && d.due_date)
@@ -251,35 +274,52 @@ async function getDashboard(): Promise<DashboardData> {
     today,
     paydays,
     paidOn,
+    joined: demoJoined(),
     rows: data.transactions.map((t) => {
       const cat = categoryById(t.category_id);
       return {
         date: t.date, type: t.type, amount: t.amount, category_id: t.category_id,
         name: cat?.name ?? null, icon: cat?.icon ?? null, budget_group: cat?.budget_group ?? null,
         from_reserve: !!t.reserve_id,
+        committed: !!t.debt_id || billPaidBy(t.id)?.item_type === 'bill',
       };
     }),
     limits: [...data.budgets]
       .sort((a, b) => limitDate(a).localeCompare(limitDate(b)))
       .map((b) => ({ category_id: b.category_id, amount: b.amount, rollover: !!b.rollover, date: limitDate(b) })),
-    balance,
-    setAside: demoReserves().reduce((sum, r) => sum + r.amount, 0),
-    bills: pendingBills.map((b: BillItem) => ({ amount: b.amount, due_date: b.due_date })),
+    bills: pendingBills.map((b: BillItem) => ({ due_date: b.due_date })),
     debtPayments,
     totalDebt: activeDebtsTotal,
-    moneyKept: Math.max(opening + totalIncome - totalExpenses, goalsSaved),
+    moneyKept: Math.max(cash, goalsSaved),
+  });
+  const nextPayday = periodStart(index + 1, paydays, paidOn, demoJoined());
+  const outlook = buildOutlook({
+    today,
+    next_payday: nextPayday,
+    balance,
+    setAside,
+    entries: data.transactions.map((t) => ({
+      date: t.date, type: t.type, amount: t.amount, budget_group: categoryById(t.category_id)?.budget_group ?? null,
+    })),
+    now: buildPlan(planInput(today)),
+    next: buildPlan(planInput(nextPayday)),
+    debts: data.debts.filter((d) => d.is_active).map((d) => ({
+      id: d.id, name: d.name, balance: d.current_balance, annualRate: d.interest_rate, minPayment: d.minimum_payment,
+    })),
   });
 
   return {
-    period: { ...period, next_payday: periodStart(index + 1, paydays, paidOn), paydays },
+    period: { ...period, next_payday: nextPayday, paydays },
     total_balance: balance,
     reserved,
-    free_to_spend: Math.round((balance - reserved.total) * 100) / 100,
+    free_to_spend: Math.round((outlook.balance_today - reserved.total) * 100) / 100,
+    outlook,
     due_debts: dueDebts,
     total_income: totalIncome,
     total_expenses: totalExpenses,
     total_saved: totalSaved,
     monthly_income: monthlyIncome,
+    monthly_borrowed: monthlyBorrowed,
     budget_income: paydays.length ? monthlyIncome : budgetIncome,
     monthly_expenses: monthlyExpenses,
     monthly_saved: monthlySaved,
@@ -400,17 +440,28 @@ function getTransactions(params?: Record<string, string>): Promise<PaginatedTran
 function createTransaction(data: CreateTransactionDTO): Promise<Transaction> {
   return delay().then(() => {
     const store = getDemoData();
+    let debtId = data.debt_id ?? null;
+    if (debtId && !store.debts.some((d) => d.id === debtId)) throw new Error('Debt not found');
+    if (data.new_debt) {
+      debtId = store.nextIds.debt++;
+      store.debts.push({
+        id: debtId, name: (data.description || 'Borrowed money').slice(0, 100), total_amount: data.amount,
+        current_balance: data.amount, interest_rate: 0, minimum_payment: 0, due_date: null, is_active: true,
+      });
+    }
     const tx: DemoTransaction = {
       id: store.nextIds.transaction++,
       type: data.type,
       amount: data.amount,
-      category_id: data.category_id ?? null,
+      category_id: data.type === 'borrowed' ? null : data.category_id ?? null,
       description: data.description ?? null,
       date: data.date || todayString(),
       created_at: new Date().toISOString(),
       wallet_id: data.wallet_id ?? null,
+      debt_id: debtId,
     };
     store.transactions.push(tx);
+    if (debtId && !data.new_debt) applyPaymentChange(tx, paymentEffect(tx));
     saveDemoData();
     return toTransaction(tx);
   });
@@ -426,6 +477,7 @@ function updateTransaction(id: number, data: UpdateTransactionDTO): Promise<Tran
     if (data.type !== undefined) tx.type = data.type;
     if (data.amount !== undefined) tx.amount = data.amount;
     if (data.category_id !== undefined) tx.category_id = data.category_id;
+    if (tx.type === 'borrowed') tx.category_id = null;
     if (data.description !== undefined) tx.description = data.description ?? null;
     if (data.date !== undefined && data.date) tx.date = data.date;
     if (data.wallet_id !== undefined) tx.wallet_id = data.wallet_id;
@@ -437,8 +489,8 @@ function updateTransaction(id: number, data: UpdateTransactionDTO): Promise<Tran
         bill.category_id = tx.category_id;
       }
     } else {
-      // Turned from spending into income or back: it no longer pays anything.
-      applyPaymentChange(tx, -before);
+      // Turned into another type: it no longer pays, or adds to, anything.
+      applyPaymentChange({ ...tx, type: typeBefore }, -before);
       reopenPaidBill(id);
       tx.debt_id = null;
       tx.savings_goal_id = null;
@@ -481,7 +533,7 @@ function limitsIn(period: { start: string; end: string }) {
  */
 function filedUnder(date: string) {
   const paydays = demoPaydays();
-  const [year, month, start_day] = scheduledPayday(periodIndex(date, paydays, demoPaidOn()), paydays)
+  const [year, month, start_day] = scheduledPayday(periodIndex(date, paydays, demoPaidOn(), demoJoined()), paydays)
     .split('-').map(Number);
   return { year, month, start_day };
 }
@@ -492,19 +544,19 @@ function demoStates(date: string): CategoryState[] {
   const paidOn = demoPaidOn();
   const limits = [...budgets]
     .sort((a, b) => limitDate(a).localeCompare(limitDate(b)))
-    .map((b) => ({ ...b, rollover: !!b.rollover, period: periodIndex(limitDate(b), paydays, paidOn) }));
+    .map((b) => ({ ...b, rollover: !!b.rollover, period: periodIndex(limitDate(b), paydays, paidOn, demoJoined()) }));
   // Spending from money set aside by hand was never part of a limit.
   const spent = transactions
     .filter((t) => t.type === 'expense' && !t.reserve_id && t.category_id !== null)
-    .map((t) => ({ category_id: t.category_id!, total: t.amount, period: periodIndex(t.date, paydays, paidOn) }));
-  return categoryStates(limits, spent, periodIndex(date, paydays, paidOn));
+    .map((t) => ({ category_id: t.category_id!, total: t.amount, period: periodIndex(t.date, paydays, paidOn, demoJoined()) }));
+  return categoryStates(limits, spent, periodIndex(date, paydays, paidOn, demoJoined()));
 }
 
 function getBudgets(date?: string): Promise<BudgetsResponse> {
   return delay().then(() => {
     const day = date || todayString();
     const paydays = demoPaydays();
-    const period = periodAt(day, paydays, demoPaidOn());
+    const period = periodAt(day, paydays, demoPaidOn(), demoJoined());
     const limits = limitsIn(period);
 
     const rows = demoStates(day).map((state) => {
@@ -541,14 +593,15 @@ function getBudgets(date?: string): Promise<BudgetsResponse> {
       }
     });
 
-    return { data: rows, period: { ...period, paydays }, total_budget: totalBudget, allocations, groups };
+    const join = joinChoice(day, paydays, demoPaidOn(), demoJoined());
+    return { data: rows, period: { ...period, paydays }, join, total_budget: totalBudget, allocations, groups };
   });
 }
 
 function createBudget(data: CreateBudgetDTO): Promise<BudgetsResponse['data'][number]> {
   return delay().then(() => {
     const store = getDemoData();
-    const period = periodAt(data.date || todayString(), demoPaydays(), demoPaidOn());
+    const period = periodAt(data.date || todayString(), demoPaydays(), demoPaidOn(), demoJoined());
     let b = limitsIn(period).find((x) => x.category_id === data.category_id);
     if (b) {
       b.amount = data.amount;
@@ -566,12 +619,12 @@ function copyBudgets(date: string): Promise<{ copied: number }> {
   return delay().then(() => {
     const store = getDemoData();
     const paydays = demoPaydays();
-    const period = periodAt(date, paydays, demoPaidOn());
+    const period = periodAt(date, paydays, demoPaidOn(), demoJoined());
     const latest = store.budgets.map(limitDate).filter((day) => day < period.start).sort().pop();
     if (!latest) return { copied: 0 };
     const present = new Set(limitsIn(period).map((b) => b.category_id));
     let copied = 0;
-    for (const b of limitsIn(periodAt(latest, paydays, demoPaidOn()))) {
+    for (const b of limitsIn(periodAt(latest, paydays, demoPaidOn(), demoJoined()))) {
       if (present.has(b.category_id)) continue;
       present.add(b.category_id);
       store.budgets.push({ ...b, id: store.nextIds.budget++, ...filedUnder(period.start) });
@@ -587,6 +640,17 @@ function setPaydays(days: number[]): Promise<{ days: number[] }> {
     getDemoData().paydays = [...days].sort((a, b) => a - b);
     saveDemoData();
     return { days: demoPaydays() };
+  });
+}
+
+function joinPeriods(date: string, joined: boolean): Promise<{ joined: boolean }> {
+  return delay().then(() => {
+    const choice = joinChoice(date, demoPaydays(), demoPaidOn(), demoJoined());
+    if (!choice) throw new Error('This period cannot be joined with the next one');
+    const others = demoJoined().filter((day) => day !== choice.payday);
+    getDemoData().joinedPaydays = joined ? [...others, choice.payday] : others;
+    saveDemoData();
+    return { joined };
   });
 }
 
@@ -882,6 +946,7 @@ export const mockApi = {
   deleteBudget,
   copyBudgets,
   setPaydays,
+  joinPeriods,
   suggestBudgets,
   getDebts,
   createDebt,

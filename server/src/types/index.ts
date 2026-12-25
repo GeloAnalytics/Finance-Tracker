@@ -29,7 +29,7 @@ export interface Category {
 
 export interface Transaction {
   id: number;
-  type: 'income' | 'expense';
+  type: 'income' | 'expense' | 'borrowed';
   amount: number;
   category_id: number | null;
   category_name?: string;
@@ -41,7 +41,7 @@ export interface Transaction {
 }
 
 export interface CreateTransactionDTO {
-  type: 'income' | 'expense';
+  type: 'income' | 'expense' | 'borrowed';
   amount: number;
   category_id: number | null;
   description?: string;

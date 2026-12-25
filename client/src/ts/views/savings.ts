@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { showToast } from '../main.js';
 import { escapeHtml } from '../utils/sanitize.js';
-import { parseDate } from '../utils/date.js';
+import { formatDate, parseDate } from '../utils/date.js';
 import { icon } from '../icons.js';
 import { fillWalletSelect, walletField, walletValue } from '../utils/wallet-select.js';
 import { peso } from '../utils/format.js';
@@ -21,6 +21,7 @@ export const renderSavings = async () => {
       <button type="button" class="btn btn-primary" id="btn-new-goal">${icon('add')}New goal</button>
     </div>
 
+    <p class="muted hidden" id="savings-pace"></p>
     <div class="goal-grid" id="savings-list">
       <div class="empty-state">Loading goals…</div>
     </div>
@@ -198,13 +199,39 @@ export const renderSavings = async () => {
     }
   });
 
+  /** What a goal needs each month to make its date; null without one, or once it has passed. */
+  const monthlyNeeded = (g: SavingsGoal) => {
+    if (!g.deadline || g.is_completed) return null;
+    const needed = requiredMonthlyContribution(g.current_amount || 0, g.target_amount, parseDate(g.deadline));
+    // Due within a month: all that is left.
+    return needed === null ? null : Math.min(needed, g.target_amount - (g.current_amount || 0));
+  };
+  const paceLine = (g: SavingsGoal) => {
+    if (g.is_completed || !g.deadline) return '';
+    const needed = monthlyNeeded(g);
+    if (needed === null) return '<div class="row-meta"><span class="badge badge-warning">Date passed</span></div>';
+    return needed > 0 ? `<div class="row-meta">${peso(needed)} a month to make it</div>` : '';
+  };
+
   // ── Load Savings Goals ───────────────────────────────────────────────────────
   const loadSavings = async () => {
     try {
-      const response = await api.getSavings();
+      const [response, summary] = await Promise.all([api.getSavings(), api.getDashboard().catch(() => null)]);
       goalsCache = response.data ?? [];
       const list = document.getElementById('savings-list');
       if (!list) return;
+
+      // What the dated goals ask for each month, against what is usually kept.
+      const pace = document.getElementById('savings-pace')!;
+      const needed = goalsCache.reduce((sum, g) => sum + (monthlyNeeded(g) ?? 0), 0);
+      pace.classList.toggle('hidden', !needed);
+      if (needed) {
+        const kept = summary?.overall.periods ? summary.overall.monthly_income - summary.overall.monthly_spending : null;
+        pace.innerHTML = `Your goals with a date need <strong>${peso(needed)}</strong> a month.${kept === null ? ''
+          : kept >= needed ? ` You keep about ${peso(kept)} a month, enough for that.`
+            : kept > 0 ? ` You keep about ${peso(kept)} a month, so a later date or a smaller target would fit better.`
+              : ' Your spending has been taking all of your income, so they are out of reach for now.'}`;
+      }
 
       if (goalsCache.length === 0) {
         list.innerHTML = '<div class="card empty-state"><strong>No savings goals yet.</strong><span>Start with an emergency fund, a trip, or something you want to buy.</span></div>';
@@ -223,7 +250,8 @@ export const renderSavings = async () => {
             </div>
             <div>
               <h3>${escapeHtml(g.name)}</h3>
-              <div class="row-meta">${g.deadline ? `Target date ${parseDate(g.deadline).toLocaleDateString()}` : 'No target date'}</div>
+              <div class="row-meta">${g.deadline ? `Target date ${formatDate(g.deadline)}` : 'No target date'}</div>
+              ${paceLine(g)}
             </div>
             <div class="goal-figures">
               <div><div class="row-meta">Saved</div><div class="stat-value positive">${peso(current)}</div></div>
