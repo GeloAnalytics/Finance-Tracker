@@ -163,8 +163,6 @@ svg { display: block; flex-shrink: 0; }
 .form-error[hidden] { display: none; }
 
 .balance-card {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-lg);
-  align-items: center;
   padding: var(--space-xl);
   border-radius: var(--radius-lg);
   background: var(--color-navy);
@@ -177,24 +175,6 @@ svg { display: block; flex-shrink: 0; }
 .balance-flows .in strong { color: var(--color-mint); }
 .balance-period { margin-top: var(--space-md); }
 .link-button { background: none; border: 0; padding: var(--space-xs, 4px) 0; font: inherit; color: var(--color-mint); text-decoration: underline; cursor: pointer; }
-.health { display: flex; flex-direction: column; align-items: center; gap: var(--space-xs); text-align: center; }
-.health-ring {
-  display: grid; place-items: center;
-  width: 108px; height: 108px;
-  border-radius: 50%;
-  background: conic-gradient(var(--color-mint) calc(var(--score) * 1%), var(--color-navy-raised) 0);
-}
-.health-ring span {
-  display: grid; place-items: center;
-  width: 86px; height: 86px;
-  border-radius: 50%;
-  background: var(--color-navy);
-  font-family: var(--font-display);
-  font-size: var(--text-2xl);
-  font-weight: 700;
-}
-
-.health-button { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
 .stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr)); gap: var(--space-md); }
 /* Four figures that read as two pairs when there is no room for one row. */
 .stat-row.pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -276,7 +256,6 @@ svg { display: block; flex-shrink: 0; }
 .goal { display: flex; flex-direction: column; gap: var(--space-sm); }
 .goal-figures { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-sm); flex-wrap: wrap; }
 
-.chart-box { position: relative; height: 240px; width: 100%; }
 
 /* ── Forms ────────────────────────────────────────── */
 .form { display: flex; flex-direction: column; gap: var(--space-md); }
@@ -531,8 +510,7 @@ input[type='range'] { width: 100%; accent-color: var(--color-royal); }
 
 @media (max-width: 560px) {
   .card { padding: var(--space-md); }
-  .balance-card { grid-template-columns: minmax(0, 1fr); padding: var(--space-lg); }
-  .health { flex-direction: row; justify-content: flex-start; text-align: left; }
+  .balance-card { padding: var(--space-lg); }
   .form-row { grid-template-columns: minmax(0, 1fr); }
   .page-header .actions { width: 100%; }
   .page-header .actions > * { flex: 1; }

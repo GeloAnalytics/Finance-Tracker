@@ -1,15 +1,10 @@
-import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, Tooltip } from 'chart.js';
-
-// Only what the income/spending bar chart draws. 'chart.js/auto' would bundle
-// every chart type, scale and plugin.
-Chart.register(BarController, BarElement, CategoryScale, LinearScale, Legend, Tooltip);
 import { api } from '../api.js';
 import { escapeHtml } from '../utils/sanitize.js';
 import { formatDate, dueState, todayString } from '../utils/date.js';
 import { openPaydayDialog, periodLabel, periodUnit } from '../utils/paydays.js';
 import { needsAttention } from '../utils/attention.js';
 import { entryAmount, entryCategory } from '../utils/entry.js';
-import { peso, token } from '../utils/format.js';
+import { peso } from '../utils/format.js';
 import { icon, IconName } from '../icons.js';
 import type { Transaction, DashboardData } from '../types.js';
 
@@ -17,12 +12,6 @@ type View = 'now' | 'big';
 
 /** Kept between visits, so coming back to the Overview keeps the view. */
 let view: View = 'now';
-let charts: Partial<Record<View, Chart>> = {};
-
-const formatMonthName = (value: string) => {
-  const [year, month] = value.split('-').map(Number);
-  return new Date(year, month - 1, 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
-};
 
 const stat = (iconName: IconName, label: string, value: string, note: string) => `
   <div class="stat">
@@ -32,10 +21,7 @@ const stat = (iconName: IconName, label: string, value: string, note: string) =>
   </div>
 `;
 
-const percent = (share: number) => `${Math.round(share * 100)}%`;
 const shortDate = (value: string) => formatDate(value, { month: 'short', day: 'numeric' });
-
-const rating = (score: number) => (score >= 80 ? 'Strong' : score >= 60 ? 'Fair' : score >= 40 ? 'Needs work' : 'At risk');
 
 const unitOf = (summary: DashboardData) => periodUnit(summary.period.paydays);
 
@@ -75,8 +61,6 @@ function renderReserved(summary: DashboardData): string {
 }
 
 function renderBalance(summary: DashboardData): string {
-  // Without income there is nothing to score.
-  const score = summary.health_score;
   const { period } = summary;
   const byPay = period.paydays.length > 0;
   // The pay period's dates sit under the figures, so the labels stay short.
@@ -100,10 +84,6 @@ function renderBalance(summary: DashboardData): string {
           <button type="button" class="link-button" id="btn-paydays">${byPay ? 'Change period' : 'Not from the 1st? Change your budget period'}</button>
         </div>
       </div>
-      <button type="button" class="health health-button" data-view="big" aria-label="See how your financial health is worked out">
-        <span class="health-ring" style="--score: ${score ?? 0};"><span>${score ?? '—'}</span></span>
-        <span class="label">Financial health<br>${score === null ? 'add your income' : rating(score)}</span>
-      </button>
     </section>
   `;
 }
@@ -114,16 +94,14 @@ const monthsAhead = (months: number) => {
   return new Date(now.getFullYear(), now.getMonth() + months, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
 };
 
-/** What an average month leaves after spending. */
-function keptStat({ overall }: DashboardData): string {
-  const kept = overall.monthly_income - overall.monthly_spending;
-  const rate = overall.savings_rate;
-  const known = overall.monthly_income > 0 || overall.monthly_spending > 0;
-  const basis = overall.periods ? 'on average' : 'early estimate';
-  return stat('trend', kept < 0 ? 'Overspent a month' : 'Kept a month',
-    known ? `<span class="${kept < 0 ? 'negative' : 'positive'}">${peso(Math.abs(kept))}</span>` : '—',
-    !known ? 'Record income and spending to see this'
-      : kept < 0 || rate === null ? `More than came in, ${basis}` : `${percent(rate)} of your income, ${basis}`);
+/** What this period's income has left after its spending. No average: periods differ too much. */
+function keptStat({ monthly_income: income, monthly_expenses: spent, monthly_saved: saved }: DashboardData): string {
+  const kept = income - spent;
+  return stat('trend', kept < 0 ? 'Overspent so far' : 'Kept so far',
+    income || spent ? `<span class="${kept < 0 ? 'negative' : 'positive'}">${peso(Math.abs(kept))}</span>` : '—',
+    !income && !spent ? 'Record income and spending to see this'
+      : kept < 0 ? `More than the ${peso(income)} that came in`
+        : saved > 0 ? `Of ${peso(income)} that came in, ${peso(saved)} put in savings` : `Of ${peso(income)} that came in`);
 }
 
 /** What to act on, or that nothing needs it. */
@@ -149,14 +127,11 @@ function renderAttention(summary: DashboardData): string {
 
 /** The small picture: getting to the next payday, and what follows it. */
 function renderNow(summary: DashboardData): string {
-  const { current, outlook, period } = summary;
+  const { outlook, period } = summary;
   const { due, next } = outlook;
-  const byPay = period.paydays.length > 0;
-  const unit = unitOf(summary);
   const payday = shortDate(period.next_payday);
   const days = `${outlook.days_left} day${outlook.days_left === 1 ? '' : 's'}`;
   const expected = outlook.still_expected > 0 ? ` · ${peso(outlook.still_expected)} still to come in` : '';
-  const change = current.previous_spending === null ? null : summary.monthly_expenses - current.previous_spending;
   const first = due.items[0];
   return `
     <section class="stat-row pairs">
@@ -176,18 +151,10 @@ function renderNow(summary: DashboardData): string {
     </section>
     ${renderAttention(summary)}
     ${renderReserved(summary)}
-    <div class="split">
-      <section class="card">
-        <div class="card-head"><h3>Where it went</h3><span class="muted">${change === null ? `This ${unit}`
-          : Math.abs(change) < 0.005 ? `Same as last ${unit} by this day`
-            : `${peso(Math.abs(change))} ${change > 0 ? 'more' : 'less'} than last ${unit} by this day`}</span></div>
-        ${renderCategories(summary)}
-      </section>
-      ${byPay ? `<section class="card">
-        <div class="card-head"><h3>${period.paydays.length > 1 ? 'Pay by pay' : 'Month by month'}</h3><span class="muted">Last 6, by start date</span></div>
-        <div class="chart-box"><canvas id="chart-now"></canvas></div>
-      </section>` : ''}
-    </div>
+    <section class="card">
+      <div class="card-head"><h3>Where it went</h3><span class="muted">This ${unitOf(summary)}</span></div>
+      ${renderCategories(summary.spending_by_category)}
+    </section>
     <div class="split">
       <section class="card">
         <div class="card-head"><h3>Coming up</h3><a href="#bills" class="btn btn-ghost btn-sm">View all</a></div>
@@ -201,71 +168,27 @@ function renderNow(summary: DashboardData): string {
   `;
 }
 
-function renderHealth(summary: DashboardData): string {
-  const { overall, health_score: score } = summary;
-  const unit = unitOf(summary);
-  const basis = overall.periods
-    ? `Based on ${overall.periods} complete ${unit}${overall.periods === 1 ? '' : 's'}, ${shortDate(overall.from)} – ${shortDate(overall.to)}`
-    : `Early estimate from this ${unit} so far, until one is complete`;
-  return `
-    <section class="card" aria-label="Financial health">
-      <div class="card-head">
-        <h3>Financial health</h3>
-        <span class="stat-value">${score === null ? '—' : `${score} · ${rating(score)}`}</span>
-      </div>
-      <p class="muted">${score === null ? 'Record your income to get a score.' : basis}</p>
-      ${summary.health_factors.map((f) => `
-        <div class="meter">
-          <div class="meter-head"><span>${escapeHtml(f.label)}</span><span class="amount">${f.points} / ${f.max}</span></div>
-          <div class="progress"><span style="width: ${(f.points / f.max) * 100}%;"></span></div>
-          <div class="muted">${escapeHtml(f.detail)}</div>
-          ${f.next ? `<div class="form-hint">${escapeHtml(f.next)}</div>` : ''}
-        </div>
-      `).join('')}
-    </section>
-  `;
-}
-
-/** The big picture: where things stand over about three months. */
+/** The big picture: where things stand, and everything recorded so far. */
 function renderBig(summary: DashboardData): string {
-  const { overall } = summary;
+  const { overall, recorded } = summary;
   const { debt } = summary.outlook;
-  const earlier = overall.earlier_monthly_spending;
-  const trend = earlier ? (overall.monthly_spending - earlier) / earlier : null;
-  const largest = Math.max(...overall.categories.map((c) => c.amount), 0);
+  const since = `Since ${formatDate(recorded.since)}`;
   return `
-    ${renderHealth(summary)}
     <section class="stat-row">
       ${stat('wallet', 'Net worth', `<span class="${overall.net_worth < 0 ? 'negative' : ''}">${peso(overall.net_worth)}</span>`,
         `Cash and savings of ${peso(overall.money_kept)}, less ${peso(summary.active_debts_total)} of debt`)}
-      ${keptStat(summary)}
-      ${stat('wallet', 'Money would last', overall.months_covered === null ? '—' : `${overall.months_covered >= 12 ? '12+' : overall.months_covered.toFixed(1)} months`,
-        'At your usual spending, without income')}
-      ${stat('activity', 'Income a month', peso(overall.monthly_income), 'On average')}
-      ${stat('activity', 'Spending a month', peso(overall.monthly_spending),
-        trend === null ? 'On average' : `${trend > 0 ? 'Up' : 'Down'} ${percent(Math.abs(trend))} on the months before`)}
       ${stat('debts', 'Total debt', peso(summary.active_debts_total),
         summary.active_debts_total <= 0 ? 'Nothing owed'
           : `${debt.months_left === null ? 'Minimum payments do not clear it' : `Clear by ${monthsAhead(debt.months_left)} at the minimums`}${debt.interest_a_month > 0 ? ` · ${peso(debt.interest_a_month)} interest a month` : ''}`)}
+      ${stat('savings', 'Put in savings', peso(summary.total_saved), since)}
+      ${stat('activity', 'All income', peso(summary.total_income), since)}
+      ${stat('activity', 'All spending', peso(summary.total_expenses), since)}
+      ${recorded.borrowed > 0 ? stat('debts', 'Borrowed', peso(recorded.borrowed), since) : ''}
     </section>
-    <div class="split">
-      <section class="card">
-        <div class="card-head"><h3>Month by month</h3><span class="muted">6 calendar months</span></div>
-        <div class="chart-box"><canvas id="chart-big"></canvas></div>
-      </section>
-      <section class="card">
-        <div class="card-head"><h3>Where it goes</h3><span class="muted">A month, on average</span></div>
-        ${overall.categories.length ? overall.categories.map((c) => `
-          <div class="meter">
-            <div class="meter-head">
-              <span>${escapeHtml(c.icon)} ${escapeHtml(c.name)}</span>
-              <span class="amount">${peso(c.amount)}</span>
-            </div>
-            <div class="progress"><span style="width: ${largest > 0 ? (c.amount / largest) * 100 : 0}%;"></span></div>
-          </div>
-        `).join('') : '<div class="empty-state">No spending yet.</div>'}
-      </section>
-    </div>
+    <section class="card">
+      <div class="card-head"><h3>Where it all went</h3><span class="muted">${since}</span></div>
+      ${renderCategories(recorded.categories)}
+    </section>
   `;
 }
 
@@ -314,17 +237,9 @@ function renderRecent(transactions: Transaction[] | undefined): string {
   `).join('');
 }
 
-function renderCategories(summary: DashboardData): string {
-  const categories = summary.spending_by_category ?? [];
+function renderCategories(categories: { name: string; icon: string; amount: number }[]): string {
   if (!categories.length) return '<div class="empty-state">No spending yet.</div>';
   const largest = Math.max(...categories.map((c) => c.amount));
-  const unit = unitOf(summary);
-  const compared = (amount: number, previous: number | null) => {
-    if (previous === null) return '';
-    const change = amount - previous;
-    if (Math.abs(change) < 0.005) return `Same as last ${unit} by this day`;
-    return `${peso(Math.abs(change))} ${change > 0 ? 'more' : 'less'} than last ${unit} by this day`;
-  };
   return categories.slice(0, 6).map((c) => `
     <div class="meter">
       <div class="meter-head">
@@ -332,57 +247,12 @@ function renderCategories(summary: DashboardData): string {
         <span class="amount">${peso(c.amount)}</span>
       </div>
       <div class="progress"><span style="width: ${largest > 0 ? (c.amount / largest) * 100 : 0}%;"></span></div>
-      <div class="row-meta">${compared(c.amount, c.previous)}</div>
     </div>
   `).join('');
 }
 
-function drawChart(canvasId: string, data: DashboardData['monthly_trend'], label: (start: string) => string): Chart | undefined {
-  const canvas = document.getElementById(canvasId) as HTMLCanvasElement | null;
-  if (!canvas) return;
-  if (!data.length) {
-    canvas.parentElement!.innerHTML = '<div class="empty-state">Record a transaction to see your trend.</div>';
-    return;
-  }
-
-  const font = { family: token('--font-body'), size: 12 };
-  const tick = token('--color-ink-2');
-
-  return new Chart(canvas, {
-    type: 'bar',
-    data: {
-      labels: data.map((t) => label(t.start)),
-      datasets: [
-        { label: 'Income', data: data.map((t) => t.income), backgroundColor: token('--color-chart-income'), borderRadius: 6, maxBarThickness: 24 },
-        { label: 'Spending', data: data.map((t) => t.expenses), backgroundColor: token('--color-navy'), borderRadius: 6, maxBarThickness: 24 },
-        { label: 'Saved', data: data.map((t) => t.saved), backgroundColor: token('--color-royal'), borderRadius: 6, maxBarThickness: 24 },
-      ],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: {
-        legend: { position: 'bottom', labels: { color: tick, font, boxWidth: 10, boxHeight: 10, usePointStyle: true } },
-        tooltip: {
-          backgroundColor: token('--color-navy'),
-          padding: 10,
-          callbacks: { label: (ctx) => ` ${ctx.dataset.label}: ${peso(Number(ctx.raw))}` },
-        },
-      },
-      scales: {
-        x: { grid: { display: false }, ticks: { color: tick, font } },
-        y: {
-          border: { display: false },
-          grid: { color: token('--color-rule') },
-          ticks: { color: tick, font, callback: (v) => `₱${Number(v) >= 1000 ? `${(Number(v) / 1000).toFixed(0)}k` : v}` },
-        },
-      },
-    },
-  });
-}
-
-/** Shows one view. Its chart is drawn the first time it can be measured. */
-function showView(next: View, summary: DashboardData) {
+/** Shows one view. */
+function showView(next: View) {
   view = next;
   for (const name of ['now', 'big'] as const) {
     document.getElementById(`view-${name}`)?.classList.toggle('hidden', name !== next);
@@ -390,22 +260,11 @@ function showView(next: View, summary: DashboardData) {
     tab?.classList.toggle('active', name === next);
     tab?.setAttribute('aria-selected', String(name === next));
   }
-  if (charts[next]) return;
-  charts[next] = next === 'now'
-    ? drawChart('chart-now', summary.monthly_trend, shortDate)
-    : drawChart('chart-big', summary.month_trend, formatMonthName);
 }
-
-const destroyCharts = () => {
-  Object.values(charts).forEach((chart) => chart?.destroy());
-  charts = {};
-};
 
 export const renderDashboard = async () => {
   const container = document.getElementById('page-container');
   if (!container) return;
-
-  destroyCharts();
 
   const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   container.innerHTML = `
@@ -433,11 +292,11 @@ export const renderDashboard = async () => {
       <div id="view-big" class="stack" role="tabpanel" aria-labelledby="tab-big">${renderBig(summary)}</div>
     `;
     target.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((button) => {
-      button.addEventListener('click', () => showView(button.dataset.view as View, summary));
+      button.addEventListener('click', () => showView(button.dataset.view as View));
     });
     document.getElementById('btn-paydays')?.addEventListener('click',
       () => openPaydayDialog(summary.period.paydays, () => void renderDashboard()));
-    showView(view, summary);
+    showView(view);
   } catch (error) {
     console.error('Failed to load dashboard', error);
     // Zeros would read as real balances; say that loading failed instead.

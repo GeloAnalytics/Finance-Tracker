@@ -55,7 +55,7 @@ export const renderBudget = async () => {
       <div class="card-head">
         <h3>Category limits <span id="budget-over"></span></h3>
         <div class="actions">
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-fill-budget">Fill from my records</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-fill-budget">Copy last limits</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-suggest-budget">Suggest amounts</button>
           <button type="button" class="btn btn-primary btn-sm" id="btn-add-limit">${icon('add', 16)}Add limit</button>
         </div>
@@ -228,7 +228,7 @@ export const renderBudget = async () => {
       const bills = billsByCategory(next);
 
       if (currentBudgets.length === 0) {
-        list.innerHTML = `<div class="empty-state">No limits for this ${unit()} yet. “Fill from my records” sets them from what you have spent before.</div>`;
+        list.innerHTML = `<div class="empty-state">No limits for this ${unit()} yet. “Copy last limits” brings over the latest ones you set.</div>`;
         overEl.innerHTML = '';
         return;
       }
@@ -390,22 +390,16 @@ export const renderBudget = async () => {
   });
   const cards = mountPlanCards(showDate, loadBudgets);
 
-  // Last period's limits first; without any, what has usually been spent.
+  // The latest earlier limits that this period does not have yet.
   const fillButton = document.getElementById('btn-fill-budget') as HTMLButtonElement;
   fillButton.addEventListener('click', async () => {
     fillButton.disabled = true;
     try {
       const { copied } = await api.copyBudgets(viewDate);
-      const added = copied ? 0 : (await api.fillLimits(viewDate)).added;
-      const count = copied || added;
-      const limits = `${count} limit${count === 1 ? '' : 's'}`;
-      showToast(
-        copied ? `Copied ${limits} from before` : added ? `Set ${limits} from what you usually spend` : 'Nothing more to fill in',
-        count ? 'success' : 'info',
-      );
+      showToast(copied ? `Copied ${copied} limit${copied === 1 ? '' : 's'} from before` : 'No earlier limits left to copy', copied ? 'success' : 'info');
       await loadBudgets();
     } catch {
-      showToast('Failed to fill in the limits', 'error');
+      showToast('Failed to copy the limits', 'error');
     } finally {
       fillButton.disabled = false;
     }

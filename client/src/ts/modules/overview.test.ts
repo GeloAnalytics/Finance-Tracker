@@ -6,15 +6,10 @@ import { needsAttention } from '../utils/attention.js';
 
 const getDashboard = vi.hoisted(() => vi.fn());
 vi.mock('../api.js', () => ({ api: { getDashboard } }));
-// happy-dom has no canvas to draw on.
-vi.mock('chart.js', () => {
-  class Chart { static register() {} destroy() {} }
-  return { Chart, BarController: {}, BarElement: {}, CategoryScale: {}, Legend: {}, LinearScale: {}, Tooltip: {} };
-});
 import { renderDashboard } from '../views/dashboard.js';
 
-type Changes = { outlook?: Partial<DashboardData['outlook']>; overall?: Partial<DashboardData['overall']>; current?: Partial<DashboardData['current']> };
-const summary = ({ outlook, overall, current }: Changes = {}): DashboardData => ({
+type Changes = Partial<Pick<DashboardData, 'monthly_income' | 'monthly_expenses' | 'monthly_saved' | 'monthly_borrowed'>> & { outlook?: Partial<DashboardData['outlook']>; overall?: Partial<DashboardData['overall']>; current?: Partial<DashboardData['current']> };
+const summary = ({ outlook, overall, current, ...money }: Changes = {}): DashboardData => ({
   period: { start: '2026-12-15', end: '2026-12-29', paydays: [15, 30], next_payday: '2026-12-30' },
   total_balance: 6000, total_income: 0, total_expenses: 0, total_saved: 0,
   monthly_income: 15000, monthly_borrowed: 0, budget_income: 15000, monthly_expenses: 9000, monthly_saved: 0,
@@ -33,13 +28,15 @@ const summary = ({ outlook, overall, current }: Changes = {}): DashboardData => 
     earlier_monthly_spending: null, categories: [], ...overall,
   },
   current: { previous_spending: null, over_limit: [], categories: [], ...current },
+  recorded: { since: '2026-09-15', borrowed: 0, categories: [{ name: 'Rent', icon: '', amount: 27000 }] },
+  ...money,
 });
 const titles = (changes?: Changes) => needsAttention(summary(changes)).map((item) => item.title);
 const item = (name: string, amount: number, overdue = false, source: 'bill' | 'debt' = 'bill') =>
   ({ source, ref_id: 1, name, date: '2026-12-28', amount, overdue });
 
 describe('what needs attention', () => {
-  it('is nothing when bills are covered and the usual pace fits', () => {
+  it('is nothing when bills are covered', () => {
     expect(titles()).toEqual([]);
   });
 
@@ -61,8 +58,18 @@ describe('what needs attention', () => {
     expect(rest).toEqual([]);
   });
 
-  it('gives a daily figure only when the usual pace would not fit', () => {
-    expect(titles({ outlook: { left: 269, per_day: 53.8 } })).toEqual(['Keep to ₱53.80 a day until Dec 30']);
+  it('does not judge by averages or an earlier period', () => {
+    const averages = { monthly_spending: 90000, everyday_a_day: 5000, months_covered: 0.1 };
+    expect(titles({ overall: averages, current: { previous_spending: 1 }, outlook: { left: 269, per_day: 53.8 } })).toEqual([]);
+  });
+
+  it('says when more was spent than came in, and what was borrowed', () => {
+    const [first] = needsAttention(summary({ monthly_expenses: 16000, monthly_borrowed: 2500 }));
+    expect(first).toMatchObject({
+      title: '₱1,000.00 more spent than came in since Dec 15',
+      detail: '₱15,000.00 came in and ₱16,000.00 went out. Another ₱2,500.00 was borrowed, which has to be paid back.',
+    });
+    expect(titles({ monthly_income: 0 }), 'the pay is not recorded yet').toEqual([]);
   });
 
   it('sends missed debt payments to Debts', () => {
@@ -74,11 +81,11 @@ describe('what needs attention', () => {
     const all = titles({
       outlook: { left: -1, due: { total: 1, items: [item('Water', 1, true)] }, next: { income: 1000, due: 3000, recorded: 0, left: -2000 },
         debt: { interest_a_month: 640, months_left: 15, costliest: { name: 'Card', rate: 24 } } },
-      overall: { monthly_spending: 33000, months_covered: 0.1 },
+      monthly_expenses: 17000,
       current: { over_limit: [{ name: 'Food', icon: '', amount: 475, limit: 3000 }] },
     });
     expect(all).toHaveLength(4);
-    expect(all[3]).toBe('Spending runs ₱2,000.00 a month past your income');
+    expect(all[3]).toBe('₱2,000.00 more spent than came in since Dec 15');
   });
 });
 
@@ -91,15 +98,34 @@ describe('the Overview page', () => {
   const cards = () => [...document.querySelectorAll('#view-now .stat')].map((card) =>
     ['.stat-label', '.stat-value', '.stat-note'].map((part) => card.querySelector(part)!.textContent!.trim()));
 
-  it('leads with the money until payday, what is due, the next pay and what is kept', async () => {
+  it('leads with the money until payday, what is due, the next pay and what is kept so far', async () => {
     getDashboard.mockResolvedValue(summary({ outlook: { left: 4500, per_day: 900, due: { total: 1500, items: [item('Power', 1500)] } } }));
     await renderDashboard();
     expect(cards()).toEqual([
       ['Yours until Dec 30', '₱4,500.00', '₱900.00 a day for 5 days, bills taken out'],
       ['To pay before Dec 30', '₱1,500.00', '1 payment, first Power on Dec 28'],
       ['Next pay, after bills', '₱7,000.00', '₱16,000.00 coming in, ₱9,000.00 due'],
-      ['Kept a month', '₱6,200.00', '20% of your income, on average'],
+      ['Kept so far', '₱6,000.00', 'Of ₱15,000.00 that came in'],
     ]);
+  });
+
+  it('shows totals in the big picture, and no average, comparison or score', async () => {
+    getDashboard.mockResolvedValue({ ...summary({ current: { previous_spending: 500 } }), total_income: 93000, health_score: 80 });
+    await renderDashboard();
+    const big = document.querySelector('#view-big')!.textContent!;
+    expect(big).toContain('₱93,000.00');
+    expect(big).toContain('Since Sep 15, 2026');
+    expect(big).toContain('₱27,000.00');
+    expect(document.body.textContent).not.toMatch(/average|usual|than last|a month|Financial health/i);
+  });
+
+  it('says how much of what was kept is in savings, or that it was overspent', async () => {
+    getDashboard.mockResolvedValue(summary({ monthly_saved: 4000 }));
+    await renderDashboard();
+    expect(cards()[3]).toEqual(['Kept so far', '₱6,000.00', 'Of ₱15,000.00 that came in, ₱4,000.00 put in savings']);
+    getDashboard.mockResolvedValue(summary({ monthly_expenses: 16000 }));
+    await renderDashboard();
+    expect(cards()[3]).toEqual(['Overspent so far', '₱1,000.00', 'More than the ₱15,000.00 that came in']);
   });
 
   it('shows the balance as of today, with later entries beside it', async () => {

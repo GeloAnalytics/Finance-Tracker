@@ -109,6 +109,11 @@ describe('the big picture', () => {
     expect(health.factors.at(-1)).toMatchObject({ label: 'Staying within limits', points: 0 });
   });
 
+  it('adds up everything recorded, without averaging it', () => {
+    const { recorded } = build({ rows: [...input.rows, row('2026-12-18', 'borrowed', 2500)] });
+    expect(recorded).toEqual({ since: '2026-11-20', borrowed: 2500, categories: [{ name: 'Groceries', icon: '', amount: 9900 }] });
+  });
+
   it('leaves recorded bills and debts out of the usual spending a day', () => {
     // 5,000 over the 15 days from 30 November.
     expect(build().overall.everyday_a_day).toBe(333.33);

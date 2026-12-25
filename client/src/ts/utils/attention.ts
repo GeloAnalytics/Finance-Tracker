@@ -1,4 +1,5 @@
-// What on the Overview is worth acting on, most pressing first.
+// What on the Overview is worth acting on, most pressing first. It goes by what
+// is recorded, due or expected, never by averages or an earlier period.
 import { formatDate } from './date.js';
 import { peso } from './format.js';
 import type { DashboardData } from '../types.js';
@@ -16,7 +17,7 @@ const names = (list: string[]) => (list.length > 2 ? `${list.slice(0, 2).join(',
 
 /** Titles and details are plain text: escape them before showing them. */
 export function needsAttention(summary: DashboardData): Attention[] {
-  const { outlook, overall, current, period } = summary;
+  const { outlook, current, period } = summary;
   const { due, next } = outlook;
   const found: Attention[] = [];
   const payday = formatDate(period.next_payday, { month: 'short', day: 'numeric' });
@@ -62,17 +63,6 @@ export function needsAttention(summary: DashboardData): Attention[] {
     });
   }
 
-  const usual = overall.everyday_a_day;
-  if (outlook.left >= 0 && usual > 0 && outlook.per_day < usual * 0.7) {
-    found.push({
-      tone: 'warn',
-      title: `Keep to ${peso(outlook.per_day)} a day until ${payday}`,
-      detail: `You usually spend about ${peso(usual)} a day besides recorded bills and debts.`,
-      href: '#transactions',
-      action: 'See spending',
-    });
-  }
-
   if (next.income > 0 && next.left < 0) {
     found.push({
       tone: 'warn',
@@ -83,15 +73,12 @@ export function needsAttention(summary: DashboardData): Attention[] {
     });
   }
 
-  if (overall.periods > 0 && overall.monthly_spending > overall.monthly_income) {
+  const { monthly_income: income, monthly_expenses: spent, monthly_borrowed: borrowed } = summary;
+  if (income > 0 && spent > income) {
     found.push({
       tone: 'bad',
-      title: `Spending runs ${peso(overall.monthly_spending - overall.monthly_income)} a month past your income`,
-      detail: overall.monthly_borrowed > 0
-        ? `On average. ${peso(overall.monthly_borrowed)} a month was borrowed, which has to be paid back.`
-        : overall.categories.length
-        ? `On average. Most goes to ${names(overall.categories.slice(0, 2).map((c) => c.name))}.`
-        : 'On average over the last few months.',
+      title: `${peso(spent - income)} more spent than came in since ${formatDate(period.start, { month: 'short', day: 'numeric' })}`,
+      detail: `${peso(income)} came in and ${peso(spent)} went out.${borrowed > 0 ? ` Another ${peso(borrowed)} was borrowed, which has to be paid back.` : ''}`,
       href: '#budget',
       action: 'See budget',
     });
@@ -116,16 +103,6 @@ export function needsAttention(summary: DashboardData): Attention[] {
       detail: `${costliest.name} has the highest rate, ${costliest.rate}% a year, so extra paid there saves the most.`,
       href: '#debts',
       action: 'See debts',
-    });
-  }
-
-  if (overall.months_covered !== null && overall.months_covered < 1) {
-    found.push({
-      tone: 'info',
-      title: `Your money would last about ${Math.floor(overall.months_covered * 30)} days without income`,
-      detail: `A first cushion of one month is ${peso(overall.monthly_spending)}.`,
-      href: '#savings',
-      action: 'See goals',
     });
   }
 

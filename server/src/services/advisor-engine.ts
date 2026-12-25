@@ -121,7 +121,8 @@ Always use the Philippine Peso (₱) as the default currency context. Keep your 
 Here is the user's current live financial data to help you personalize your advice:
 ${context}
 
-When answering the user's question, reference their actual data if it's relevant (e.g. if they ask how to pay off debt, mention their specific high-interest debts). Be encouraging, practical, and realistic.`;
+When answering the user's question, reference their actual data if it's relevant (e.g. if they ask how to pay off debt, mention their specific high-interest debts). Be encouraging, practical, and realistic.
+The user's expenses change from one month or pay period to the next, so do not average them, and do not judge one period against another unless asked. Go by what is recorded, due and expected.`;
 
     const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [
       { role: 'user', parts: [{ text: systemPrompt }] },
@@ -150,7 +151,7 @@ When answering the user's question, reference their actual data if it's relevant
   }
 }
 
-/** What is in hand, what is due, and how the last few months went. */
+/** What is in hand, what is due and what comes next. */
 async function describePosition(userId: number, today: string): Promise<string> {
   try {
     const { total_balance, reserved, outlook, overall, current, period } = await loadOverview(userId, today);
@@ -165,14 +166,13 @@ async function describePosition(userId: number, today: string): Promise<string> 
         : `Nothing left to pay before ${period.next_payday}.`,
       outlook.left < 0
         ? `That leaves them ${pesos(-outlook.left)} short.`
-        : `That leaves ${pesos(outlook.left)}, or ${pesos(outlook.per_day)} a day for ${outlook.days_left} days. Usual everyday spending is ${pesos(overall.everyday_a_day)} a day.`,
+        : `That leaves ${pesos(outlook.left)}, or ${pesos(outlook.per_day)} a day for ${outlook.days_left} days.`,
     ];
     if (outlook.still_expected > 0) lines.push(`${pesos(outlook.still_expected)} of income is expected this period but not recorded yet; it is not counted above.`);
     lines.push(next.income > 0
       ? `The next period, from ${period.next_payday}, expects ${pesos(next.income)} with ${pesos(next.due)} due in it and ${pesos(next.recorded)} already recorded as spent or saved from it.`
       : `No income is known for the next period, from ${period.next_payday}; ${pesos(next.due)} falls due in it.`);
-    lines.push(`Monthly averages: income ${pesos(overall.monthly_income)}, spending ${pesos(overall.monthly_spending)}${overall.periods ? '' : ' (an early estimate)'}.`);
-    lines.push(`Net worth ${pesos(overall.net_worth)}.${overall.months_covered === null ? '' : ` Money kept covers ${overall.months_covered.toFixed(1)} months of spending.`}`);
+    lines.push(`Net worth ${pesos(overall.net_worth)}.`);
     if (debt.interest_a_month > 0) lines.push(`Debt interest is about ${pesos(debt.interest_a_month)} a month.`);
     if (current.over_limit.length) lines.push(`Over their limit: ${current.over_limit.map((c) => `${c.name} by ${pesos(c.amount)}`).join(', ')}.`);
     return lines.join('\n');

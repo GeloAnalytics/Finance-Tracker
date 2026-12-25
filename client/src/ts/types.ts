@@ -120,6 +120,7 @@ export interface DashboardData {
   current: Insights['current'];
   /** Where things stand over about three months. */
   overall: Insights['overall'];
+  recorded: Insights['recorded'];
   month_trend: Insights['months'];
   spending_by_category: { name: string; icon: string; amount: number; color: string; previous: number | null }[];
   monthly_trend: { start: string; income: number; expenses: number; saved: number }[];
