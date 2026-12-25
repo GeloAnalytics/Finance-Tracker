@@ -27,7 +27,7 @@ function outlook(plan: Partial<PlanInput> = {}, money: Partial<OutlookInput> = {
     : periodNumber(periodIndex(base.today, base.paydays, [], base.joined), base.paydays, [], base.joined).end > '2027-01' ? '2027-01-15' : '2026-12-30';
   const at = (date: string) => buildPlan({ ...base, date, month: monthOf(date, base.paydays, [], base.joined) });
   const given: OutlookInput = {
-    today: base.today, next_payday: nextPayday, balance: 5000, setAside: 500, entries: [],
+    today: base.today, next_payday: nextPayday, balance: 5000, setAside: 500, kept: [], entries: [],
     now: at(base.today), next: at(nextPayday),
     debts: base.debts.map((d) => ({
       id: d.id, name: d.name, balance: d.current_balance, annualRate: 12, minPayment: d.minimum_payment,
@@ -48,7 +48,7 @@ describe('until the next payday', () => {
     ] });
     expect(result.due).toMatchObject({ total: 1500, items: [{ name: 'Power', overdue: false }] });
     expect(result).toMatchObject({ days_left: 5, left: 3000, per_day: 600 });
-    expect(result.next).toEqual({ income: 16000, due: 9000, recorded: 0, left: 7000 });
+    expect(result.next).toEqual({ income: 16000, due: 9000, recorded: 0, kept: 0, left: 7000 });
   });
 
   it('still counts what went unpaid in the earlier pay period of the month', () => {
@@ -123,7 +123,7 @@ describe('until the next payday', () => {
     // 3,000 in hand today; the rest of the 5,800 is dated later.
     const result = outlook({ transactions: planned }, { balance: 5800, setAside: 0, entries });
     expect(result).toMatchObject({ balance_today: 3000, left: 2800, dated_ahead: { amount: 12000, date: '2026-12-30' } });
-    expect(result.next).toEqual({ income: 12000, due: 0, recorded: 9000, left: 3000 });
+    expect(result.next).toEqual({ income: 12000, due: 0, recorded: 9000, kept: 0, left: 3000 });
   });
 
   it('takes out money lent and puts back what was repaid, by the day it moved', () => {
@@ -135,6 +135,59 @@ describe('until the next payday', () => {
     expect(result.left).toBe(5000 + 300 - 200 - 500);
     expect(result.next.recorded).toBe(300);
     expect(result.dated_ahead).toBeNull();
+  });
+
+  describe('with spending money kept in savings', () => {
+    const joined = { joined: ['2026-12-30'] };
+    const kept = [{ name: 'January', amount: 4500, from: '2027-01-01' }];
+    const parts = (result: ReturnType<typeof outlook>) => result.stages.map((s) => [s.from, s.to, s.days, s.left, s.per_day]);
+
+    it('is one stage without any', () => {
+      const result = outlook();
+      expect(parts(result)).toEqual([['2026-12-25', '2026-12-29', 5, 4500, 900]]);
+      expect(result).toMatchObject({ left: 4500, per_day: 900, kept: [] });
+    });
+
+    it('gives the days before and after it starts their own figure', () => {
+      const result = outlook(joined, { balance: 1400, setAside: 0, kept });
+      expect(parts(result)).toEqual([
+        ['2026-12-25', '2026-12-31', 7, 1400, 200], ['2027-01-01', '2027-01-14', 14, 4500, 321.42],
+      ]);
+      expect(result).toMatchObject({ balance_today: 1400, left: 5900, per_day: 200, days_left: 21, kept });
+    });
+
+    it('pays each bill from the stage it falls in, and entries dated ahead count there', () => {
+      const bills = [bill(1, 'Power', 300, '2026-12-28'), bill(2, 'Rent', 1500, '2027-01-05')];
+      const entries = [{ date: '2027-01-02', type: 'income' as const, amount: 700, budget_group: null }];
+      const result = outlook({ ...joined, bills }, { balance: 2100, setAside: 0, kept, entries });
+      expect(result.stages.map((s) => s.left)).toEqual([1100, 3700]);
+      expect(result.left).toBe(4800);
+    });
+
+    it('keeps money back now for what the later days cannot pay', () => {
+      const bills = [bill(1, 'Rent', 5000, '2027-01-05')];
+      const result = outlook({ ...joined, bills }, { balance: 1400, setAside: 0, kept });
+      expect(result.stages.map((s) => s.left)).toEqual([900, 0]);
+    });
+
+    it('is short now even when the later money would cover it', () => {
+      const result = outlook({ ...joined, bills: [bill(1, 'Power', 2000, '2026-12-28')] }, { balance: 1400, setAside: 0, kept });
+      expect(result.stages.map((s) => s.left)).toEqual([-600, 4500]);
+      expect(result).toMatchObject({ left: 3900, per_day: 0 });
+    });
+
+    it('counts it at once when its day has come', () => {
+      const started = [{ ...kept[0], from: '2026-12-25' }];
+      const result = outlook(joined, { balance: 600, setAside: 0, kept: started });
+      expect(parts(result)).toEqual([['2026-12-25', '2027-01-14', 21, 5100, 242.85]]);
+    });
+
+    it('goes to the next pay when it is for then', () => {
+      const result = outlook({}, { kept: [{ ...kept[0], from: '2026-12-30' }] });
+      expect(result).toMatchObject({ left: 4500, kept: [], next: { kept: 4500, left: 20500 } });
+      expect(result.stages).toHaveLength(1);
+      expect(outlook({}, { kept: [{ ...kept[0], from: '2027-06-01' }] }).next).toMatchObject({ kept: 0, left: 16000 });
+    });
   });
 
   it('has borrowed money to use, but not as the next pay', () => {

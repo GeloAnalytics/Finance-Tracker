@@ -109,6 +109,8 @@ export const createSavingsGoalSchema = z.object({
   target_amount: positiveAmount,
   current_amount: nonNegativeAmount.optional().default(0),
   deadline: dateOnly.nullable().optional(),
+  // The day the money in it becomes spending money.
+  spend_from: dateOnly.nullable().optional(),
   icon: z.string().trim().max(10).optional(),
 });
 
@@ -117,6 +119,8 @@ export const updateSavingsGoalSchema = z.object({
   target_amount: positiveAmount.optional(),
   current_amount: nonNegativeAmount.optional(),
   deadline: dateOnly.nullable().optional(),
+  // The day the money in it becomes spending money.
+  spend_from: dateOnly.nullable().optional(),
   icon: z.string().trim().max(10).optional(),
   is_completed: z.boolean().optional(),
 });

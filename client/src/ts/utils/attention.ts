@@ -1,6 +1,6 @@
 // What on the Overview is worth acting on, most pressing first. It goes by what
 // is recorded, due or expected, never by averages or an earlier period.
-import { formatDate } from './date.js';
+import { formatDate, todayString } from './date.js';
 import { peso } from './format.js';
 import type { DashboardData } from '../types.js';
 
@@ -22,7 +22,13 @@ export function needsAttention(summary: DashboardData): Attention[] {
   const found: Attention[] = [];
   const payday = formatDate(period.next_payday, { month: 'short', day: 'numeric' });
 
-  if (outlook.balance_today < 0) {
+  const day = (date: string) => formatDate(date, { month: 'short', day: 'numeric' });
+  // Kept money whose day has come. It counts, but the balance lacks it until it is withdrawn.
+  const ready = outlook.kept.filter((k) => k.from <= todayString());
+  const readyTotal = ready.reduce((sum, k) => sum + k.amount, 0);
+  const [stage, following] = outlook.stages;
+
+  if (outlook.balance_today + readyTotal < 0) {
     // Nobody holds less than nothing: the records are missing something.
     const { dated_ahead: ahead } = outlook;
     found.push({
@@ -51,6 +57,16 @@ export function needsAttention(summary: DashboardData): Attention[] {
     });
   }
 
+  if (stage.left < 0 && outlook.left >= 0 && following) {
+    found.push({
+      tone: 'bad',
+      title: `${peso(-stage.left)} short before ${day(following.from)}`,
+      detail: `The money you kept covers it, but only from ${day(following.from)}. See what can wait, or start using it sooner.`,
+      href: '#savings',
+      action: 'See goals',
+    });
+  }
+
   const late = due.items.filter((item) => item.overdue);
   if (late.length) {
     const onlyDebts = late.every((item) => item.source === 'debt');
@@ -60,6 +76,16 @@ export function needsAttention(summary: DashboardData): Attention[] {
       detail: `${names(late.map((item) => item.name))}. If already paid, record it so these figures are right.`,
       href: onlyDebts ? '#debts' : '#bills',
       action: onlyDebts ? 'See debts' : 'See bills',
+    });
+  }
+
+  if (ready.length) {
+    found.push({
+      tone: 'info',
+      title: `${peso(readyTotal)} in ${names(ready.map((k) => k.name))} is ready to spend`,
+      detail: 'It already counts in what you have left. Withdraw it so your balance shows it too.',
+      href: '#savings',
+      action: 'Withdraw',
     });
   }
 

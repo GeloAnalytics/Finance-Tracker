@@ -40,6 +40,10 @@ function renderReserved(summary: DashboardData): string {
       <span class="amount">${peso(amount)}</span>
     </div>
   `;
+  const kept = outlook.kept.reduce((sum, k) => sum + k.amount, 0);
+  const later = outlook.kept.filter((k) => k.from > todayString());
+  const money = !kept ? 'Your balance'
+    : `Your balance and ${peso(kept)} ${later.length ? `kept to spend from ${shortDate(later[0].from)}` : 'of spending money in savings'}`;
   return `
     <section class="card" aria-label="Free to spend">
       <div class="card-head">
@@ -47,15 +51,50 @@ function renderReserved(summary: DashboardData): string {
         <span class="stat-value ${free < 0 ? 'negative' : outlook.left < 0 ? '' : 'positive'}">${peso(free)}</span>
       </div>
       <p class="muted">${free < 0
-        ? 'You have reserved more than is in your balance.'
-        : reserved.total > 0 ? `Your balance less ${peso(reserved.total)} that is already spoken for.`
-          : 'Nothing in your balance is spoken for yet.'}${coming > 0
+        ? `You have reserved more than ${kept ? 'your balance and the spending money you kept' : 'is in your balance'}.`
+        : reserved.total > 0 ? `${money}, less ${peso(reserved.total)} that is already spoken for.`
+          : kept ? `${money}. Nothing in it is spoken for yet.` : 'Nothing in your balance is spoken for yet.'}${coming > 0
         ? ` Another ${peso(coming)} falls due before ${shortDate(summary.period.next_payday)}; it is taken out here on its due date.` : ''}</p>
       ${reserved.total > 0 ? `<div class="rows">
         ${reserved.budgets ? line('Left in budget limits', `This ${span}’s limits you have not spent yet`, reserved.budgets, '#budget') : ''}
         ${reserved.bills ? line('Bills due now', 'Due today or overdue, and not covered by a limit', reserved.bills, '#bills') : ''}
         ${reserved.set_aside ? line('Set aside', 'Money you put away for something', reserved.set_aside, '#budget') : ''}
       </div>` : ''}
+    </section>
+  `;
+}
+
+/** Says which part of the savings is really spending money. */
+function keptNote({ outlook }: DashboardData): string {
+  const kept = outlook.kept.reduce((sum, k) => sum + k.amount, 0);
+  const later = outlook.kept.find((k) => k.from > todayString());
+  return kept ? `, ${peso(kept)} of it to spend${later ? ` from ${shortDate(later.from)}` : ''}` : '';
+}
+
+/** The days until the next payday, split where money kept for later starts. */
+function renderStages({ outlook, period }: DashboardData): string {
+  const { stages, kept, left } = outlook;
+  if (stages.length < 2) return '';
+  return `
+    <section class="card" aria-label="Your money until the next payday">
+      <div class="card-head">
+        <h3>Your money until ${shortDate(period.next_payday)}</h3>
+        <span class="stat-value ${left < 0 ? 'negative' : ''}">${peso(left)}</span>
+      </div>
+      <div class="rows">
+        ${stages.map((stage, i) => {
+          const from = kept.filter((k) => (i ? k.from === stage.from : k.from <= stage.from)).map((k) => escapeHtml(k.name));
+          return `
+          <div class="row">
+            <span class="tile">${icon(i ? 'savings' : 'wallet', 16)}</span>
+            <div>
+              <div class="row-title">${i ? shortDate(stage.from) : 'Now'} to ${shortDate(stage.to)}</div>
+              <div class="row-meta">${stage.left < 0 ? 'Short after what is due' : `${peso(stage.per_day)} a day for ${stage.days} day${stage.days === 1 ? '' : 's'}`}${from.length ? `, with ${from.join(' and ')}` : ''}</div>
+            </div>
+            <span class="amount ${stage.left < 0 ? 'negative' : ''}">${peso(stage.left)}</span>
+          </div>`;
+        }).join('')}
+      </div>
     </section>
   `;
 }
@@ -72,7 +111,7 @@ function renderBalance(summary: DashboardData): string {
         <div class="balance-figure">${peso(summary.outlook.balance_today)}</div>
         ${Math.abs(summary.total_balance - summary.outlook.balance_today) >= 0.005
           ? `<div class="label">${peso(summary.total_balance)} with entries dated after today</div>` : ''}
-        ${summary.total_saved > 0 ? `<div class="label">plus ${peso(summary.total_saved)} in savings and investments</div>` : ''}
+        ${summary.total_saved > 0 ? `<div class="label">plus ${peso(summary.total_saved)} in savings and investments${keptNote(summary)}</div>` : ''}
         ${summary.owed_to_you.total > 0 ? `<div class="label">${peso(summary.owed_to_you.total)} lent out, not counted here</div>` : ''}
         <div class="balance-flows">
           <div class="in"><span class="label">Income${span}</span><strong>${peso(summary.monthly_income)}</strong></div>
@@ -133,25 +172,29 @@ function renderNow(summary: DashboardData): string {
   const { outlook, period } = summary;
   const { due, next } = outlook;
   const payday = shortDate(period.next_payday);
-  const days = `${outlook.days_left} day${outlook.days_left === 1 ? '' : 's'}`;
+  // The money there is now, up to the day more of it starts.
+  const [stage, following] = outlook.stages;
+  const until = following ? shortDate(following.from) : payday;
+  const days = `${stage.days} day${stage.days === 1 ? '' : 's'}`;
   const expected = outlook.still_expected > 0 ? ` · ${peso(outlook.still_expected)} still to come in` : '';
   const first = due.items[0];
   return `
     <section class="stat-row pairs">
-      ${stat('wallet', outlook.left < 0 ? `Short before ${payday}` : `Yours until ${payday}`,
-        `<span class="${outlook.left < 0 ? 'negative' : 'positive'}">${peso(Math.abs(outlook.left))}</span>`,
-        `${outlook.left < 0 ? 'After bills, debts and money set aside' : `${peso(outlook.per_day)} a day for ${days}, bills taken out`}${expected}`)}
+      ${stat('wallet', stage.left < 0 ? `Short before ${until}` : `Yours until ${until}`,
+        `<span class="${stage.left < 0 ? 'negative' : 'positive'}">${peso(Math.abs(stage.left))}</span>`,
+        `${stage.left < 0 ? 'After bills, debts and money set aside' : `${peso(stage.per_day)} a day for ${days}, bills taken out`}${expected}`)}
       ${stat('bills', `To pay before ${payday}`, peso(due.total),
         !first ? 'Nothing left to pay'
           : `${due.items.length} payment${due.items.length === 1 ? '' : 's'}, first ${escapeHtml(first.name)}${first.overdue ? ', past due' : first.date ? ` on ${shortDate(first.date)}` : ''}`)}
       ${stat('budget', `Next ${period.paydays.length > 1 ? 'pay' : 'month'}, after bills`,
         next.income > 0 ? `<span class="${next.left < 0 ? 'negative' : ''}">${peso(next.left)}</span>` : '—',
         next.income > 0 ? `${peso(next.income)} coming in, ${[
-          next.due > 0 || !next.recorded ? `${peso(next.due)} due` : '', next.recorded > 0 ? `${peso(next.recorded)} already recorded` : '',
+          next.due > 0 || !next.recorded ? `${peso(next.due)} due` : '', next.recorded > 0 ? `${peso(next.recorded)} already recorded` : '', next.kept > 0 ? `${peso(next.kept)} kept for it` : '',
         ].filter(Boolean).join(', ')}`
           : `${next.due > 0 ? `${peso(next.due)} due. ` : ''}Add expected income in Budget`)}
       ${keptStat(summary)}
     </section>
+    ${renderStages(summary)}
     ${renderAttention(summary)}
     ${renderReserved(summary)}
     <section class="card">
