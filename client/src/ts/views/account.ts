@@ -85,6 +85,7 @@ export const renderAccount = async () => {
         <div class="card-head"><h3>Your data</h3></div>
         <p class="muted">Download everything stored in your account (transactions, budgets, bills, debts, savings goals, advisor chats, groceries, tasks, dishes, meal plans, notes and budget plans) as one JSON file. Pictures and files attached to notes are listed by name but not included.</p>
         <div class="form-actions"><button type="button" class="btn btn-secondary" id="btn-export-all">${icon('download')}Download my data</button></div>
+        <p class="form-hint"><a href="/privacy.html">What is stored and who can see it</a></p>
       </section>
 
       <section class="card">

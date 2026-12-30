@@ -31,7 +31,7 @@ export function renderLandingScreen(handlers: LandingHandlers): void {
             <button type="button" id="btn-try-demo" class="btn btn-on-navy btn-lg">Try the demo</button>
           </div>
         </div>
-        <p class="welcome-foot">The demo uses sample data and needs no account.</p>
+        <p class="welcome-foot">The demo uses sample data and needs no account. <a href="/privacy.html">Privacy</a></p>
       </section>
       <section class="welcome-panel">
         <ul class="feature-list">

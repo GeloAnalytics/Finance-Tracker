@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#172b4d" />
+  <meta name="description" content="What OneHarbor stores, who can see it, and how to download or delete it." />
+  <title>Privacy — OneHarbor</title>
+  <link rel="stylesheet" href="/src/css/index.css" />
+  <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon-180.png" />
+</head>
+<body>
+  <header class="doc-bar">
+    <a href="/" class="brand"><img class="brand-logo" src="/oneharbor-logo-horizontal-dark.svg" alt="OneHarbor" width="170" height="32" /></a>
+    <a href="/" class="btn btn-on-navy btn-sm">Back to OneHarbor</a>
+  </header>
+
+  <main class="doc-page">
+    <h1>Privacy</h1>
+    <p class="muted">Last updated 30 December 2026</p>
+    <p>OneHarbor is a personal project run by one person. This page says what it keeps about you, who can see it, and how to remove it.</p>
+
+    <h2>What is stored</h2>
+    <ul>
+      <li>Your username, email address and password. The password is stored only as a one-way hash, so it cannot be read back.</li>
+      <li>What you enter: money in and out, budgets, bills, debts, savings, wallets, money you lent and the names of who owes it, groceries, tasks, meals, notes and the files you attach, and your Advisor chats.</li>
+      <li>Your internet address, used to limit repeated sign-in and sign-up attempts. The hosting company also keeps its own server logs.</li>
+    </ul>
+
+    <h2>Who can see it</h2>
+    <ul>
+      <li>Other users cannot see your data.</li>
+      <li>The person who runs OneHarbor can. Your records are not end-to-end encrypted, so whoever manages the database can read them. There is also a support view for an administrator, and each use of it is logged.</li>
+      <li>Do not store passwords, card numbers, bank account numbers or ID numbers here.</li>
+    </ul>
+
+    <h2>Companies involved</h2>
+    <ul>
+      <li><strong>Vercel</strong> hosts the site, and a hosted database provider stores the data.</li>
+      <li><strong>Google Gemini</strong> answers the Advisor. When you ask a question, Google receives your question, your recent chat with the Advisor and a summary of your finances, including the names you gave things such as bills, debts, goals and categories. Depending on the Gemini plan this site uses, Google may use what is sent to improve its products, and people at Google may read it. If you would not want that, do not use the Advisor. Nothing is sent to Google if you do not.</li>
+      <li><strong>GitHub</strong>: the Android app asks GitHub whether a newer version is out, so GitHub sees your internet address.</li>
+    </ul>
+
+    <h2>Cookies and tracking</h2>
+    <p>One cookie keeps you signed in for up to 7 days. Your browser or phone also remembers small settings, such as the wallet you last used. There are no ads and no analytics trackers.</p>
+
+    <h2>Your choices</h2>
+    <ul>
+      <li><strong>Download</strong> your data from the Account page. Attached files are listed by name but not included, so open and save those one at a time.</li>
+      <li><strong>Delete</strong> your account from the Account page. This removes your account and what you stored. Backups and server logs may keep copies for a while.</li>
+      <li>There is no password reset yet. If you forget your password, you lose access to the account.</li>
+    </ul>
+
+    <h2>Questions</h2>
+    <p>Open an issue on <a href="https://github.com/GeloAnalytics/Finance-Tracker/issues" rel="noopener">OneHarbor's GitHub page</a>. Issues are public, so do not put personal details in them.</p>
+  </main>
+
+  <script type="module" src="/src/ts/privacy.ts"></script>
+</body>
+</html>
