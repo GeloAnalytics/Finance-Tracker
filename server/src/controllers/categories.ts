@@ -3,6 +3,7 @@ import pool from '../db/connection';
 import { ensureUserCategories } from '../services/categories';
 import { withTransaction } from '../utils/db';
 import { userIdOf } from '../utils/user';
+import { reportError } from '../utils/error-report';
 
 const SPENDABLE = "type IN ('expense', 'both')";
 
@@ -31,7 +32,7 @@ export async function getCategories(req: Request, res: Response) {
     const result = await pool.query(query, params);
     res.json(result.rows);
   } catch (err: any) {
-    console.error('Error fetching categories:', err.message);
+    reportError('Error fetching categories', err);
     res.status(500).json({ error: 'Failed to fetch categories' });
   }
 }
@@ -52,7 +53,7 @@ export async function createCategory(req: Request, res: Response) {
     );
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error creating category:', err.message);
+    reportError('Error creating category', err);
     res.status(500).json({ error: 'Failed to create category' });
   }
 }
@@ -84,7 +85,7 @@ export async function updateCategory(req: Request, res: Response) {
     if (result.rows.length === 0) return res.status(404).json({ error: 'Category not found' });
     res.json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error updating category:', err.message);
+    reportError('Error updating category', err);
     res.status(500).json({ error: 'Failed to update category' });
   }
 }
@@ -120,7 +121,7 @@ export async function deleteCategory(req: Request, res: Response) {
     if (outcome === 'bad-target') return res.status(400).json({ error: 'Choose one of your categories to move records to' });
     res.json({ message: 'Category deleted', id });
   } catch (err: any) {
-    console.error('Error deleting category:', err.message);
+    reportError('Error deleting category', err);
     res.status(500).json({ error: 'Failed to delete category' });
   }
 }

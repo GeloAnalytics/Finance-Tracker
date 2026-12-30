@@ -5,6 +5,7 @@ import { userIdOf } from '../utils/user';
 import { getToday } from '../utils/dates';
 import { withTransaction } from '../utils/db';
 import { categoryForGroup, ensureUserCategories } from '../services/categories';
+import { reportError } from '../utils/error-report';
 
 // GET /api/debts
 export async function getDebts(req: Request, res: Response) {
@@ -33,7 +34,7 @@ export async function getDebts(req: Request, res: Response) {
       count: result.rows.length,
     });
   } catch (err: any) {
-    console.error('Error fetching debts:', err.message);
+    reportError('Error fetching debts', err);
     res.status(500).json({ error: 'Failed to fetch debts' });
   }
 }
@@ -52,7 +53,7 @@ export async function createDebt(req: Request, res: Response) {
 
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error creating debt:', err.message);
+    reportError('Error creating debt', err);
     res.status(500).json({ error: 'Failed to create debt' });
   }
 }
@@ -92,7 +93,7 @@ export async function updateDebt(req: Request, res: Response) {
 
     res.json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error updating debt:', err.message);
+    reportError('Error updating debt', err);
     res.status(500).json({ error: 'Failed to update debt' });
   }
 }
@@ -109,7 +110,7 @@ export async function deleteDebt(req: Request, res: Response) {
     }
     res.json({ message: 'Debt deleted', id: parseInt(id) });
   } catch (err: any) {
-    console.error('Error deleting debt:', err.message);
+    reportError('Error deleting debt', err);
     res.status(500).json({ error: 'Failed to delete debt' });
   }
 }
@@ -148,7 +149,7 @@ export async function payDebt(req: Request, res: Response) {
 
     res.status(outcome.status).json(outcome.body);
   } catch (err: any) {
-    console.error('Error recording debt payment:', err.message);
+    reportError('Error recording debt payment', err);
     res.status(500).json({ error: 'Failed to record the payment' });
   }
 }
@@ -183,7 +184,7 @@ export async function getPayoffPlan(req: Request, res: Response) {
 
     res.json(plan);
   } catch (err: any) {
-    console.error('Error calculating payoff:', err.message);
+    reportError('Error calculating payoff', err);
     res.status(500).json({ error: 'Failed to calculate payoff plan' });
   }
 }

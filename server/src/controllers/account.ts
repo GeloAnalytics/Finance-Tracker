@@ -4,6 +4,7 @@ import pool from '../db/connection';
 import { AUTH_COOKIE_NAME } from '../middleware/auth';
 import { cookieOptions, issueSession } from './auth';
 import { userIdOf } from '../utils/user';
+import { reportError } from '../utils/error-report';
 
 // Every table holding one account's rows, in the order an export lists them.
 // Names are constants, never input, so they are safe to put into SQL.
@@ -57,7 +58,7 @@ export async function setPaydays(req: Request, res: Response) {
       [userIdOf(req), days.length ? days : null]);
     res.json({ days });
   } catch (err: any) {
-    console.error('Error saving paydays:', err.message);
+    reportError('Error saving paydays', err);
     res.status(500).json({ error: 'Could not save your paydays' });
   }
 }
@@ -99,7 +100,7 @@ export async function exportAccount(req: Request, res: Response) {
       ...data,
     });
   } catch (err: any) {
-    console.error('Error exporting account:', err.message);
+    reportError('Error exporting account', err);
     res.status(500).json({ error: 'Could not export your data' });
   }
 }
@@ -131,7 +132,7 @@ export async function changePassword(req: Request, res: Response) {
     res.cookie(AUTH_COOKIE_NAME, token, cookieOptions());
     res.json({ ok: true, token });
   } catch (err: any) {
-    console.error('Error changing password:', err.message);
+    reportError('Error changing password', err);
     res.status(500).json({ error: 'Could not change your password' });
   }
 }
@@ -143,7 +144,7 @@ export async function logoutEverywhere(req: Request, res: Response) {
     res.clearCookie(AUTH_COOKIE_NAME, { ...cookieOptions(), maxAge: undefined });
     res.json({ ok: true });
   } catch (err: any) {
-    console.error('Error signing out everywhere:', err.message);
+    reportError('Error signing out everywhere', err);
     res.status(500).json({ error: 'Could not sign out your other devices' });
   }
 }
@@ -165,7 +166,7 @@ export async function deleteAccount(req: Request, res: Response) {
     res.clearCookie(AUTH_COOKIE_NAME, { ...cookieOptions(), maxAge: undefined });
     res.json({ ok: true });
   } catch (err: any) {
-    console.error('Error deleting account:', err.message);
+    reportError('Error deleting account', err);
     res.status(500).json({ error: 'Could not delete your account' });
   }
 }

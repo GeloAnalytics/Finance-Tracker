@@ -4,6 +4,7 @@ import { getToday } from '../../utils/dates';
 import { userIdOf } from '../../utils/user';
 import { guessAisle } from './service';
 import { visibleCategories } from '../../services/categories';
+import { reportError } from '../../utils/error-report';
 
 // How long finished-trip items are kept for "buy again" suggestions.
 const HISTORY_DAYS = 180;
@@ -28,7 +29,7 @@ export async function getGroceries(req: Request, res: Response) {
       remaining_count: items.filter(item => !item.is_checked).length,
     });
   } catch (err: any) {
-    console.error('Error fetching groceries:', err.message);
+    reportError('Error fetching groceries', err);
     res.status(500).json({ error: 'Failed to fetch groceries' });
   }
 }
@@ -53,7 +54,7 @@ export async function getSuggestions(req: Request, res: Response) {
     );
     res.json(result.rows);
   } catch (err: any) {
-    console.error('Error fetching grocery suggestions:', err.message);
+    reportError('Error fetching grocery suggestions', err);
     res.status(500).json({ error: 'Failed to fetch suggestions' });
   }
 }
@@ -71,7 +72,7 @@ export async function createGrocery(req: Request, res: Response) {
     );
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error creating grocery item:', err.message);
+    reportError('Error creating grocery item', err);
     res.status(500).json({ error: 'Failed to add item' });
   }
 }
@@ -109,7 +110,7 @@ export async function updateGrocery(req: Request, res: Response) {
     }
     res.json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error updating grocery item:', err.message);
+    reportError('Error updating grocery item', err);
     res.status(500).json({ error: 'Failed to update item' });
   }
 }
@@ -128,7 +129,7 @@ export async function deleteGrocery(req: Request, res: Response) {
     }
     res.json({ message: 'Item deleted', id: parseInt(id) });
   } catch (err: any) {
-    console.error('Error deleting grocery item:', err.message);
+    reportError('Error deleting grocery item', err);
     res.status(500).json({ error: 'Failed to delete item' });
   }
 }
@@ -184,7 +185,7 @@ export async function finishShopping(req: Request, res: Response) {
     res.json({ archived: archived.rows.length, transaction });
   } catch (err: any) {
     await client?.query('ROLLBACK').catch(() => {});
-    console.error('Error finishing shopping:', err.message);
+    reportError('Error finishing shopping', err);
     res.status(500).json({ error: 'Failed to finish shopping' });
   } finally {
     client?.release();

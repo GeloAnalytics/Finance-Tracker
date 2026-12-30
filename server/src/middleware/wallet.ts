@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import pool from '../db/connection';
 import { userIdOf } from '../utils/user';
+import { reportError } from '../utils/error-report';
 
 /** Refuses a wallet that belongs to another account. Run after validation. */
 export async function requireOwnWallet(req: Request, res: Response, next: NextFunction) {
@@ -15,7 +16,7 @@ export async function requireOwnWallet(req: Request, res: Response, next: NextFu
     }
     next();
   } catch (err: any) {
-    console.error('Error checking wallet:', err.message);
+    reportError('Error checking wallet', err);
     res.status(500).json({ error: 'Failed to check the wallet' });
   }
 }

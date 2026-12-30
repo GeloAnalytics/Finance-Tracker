@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import pool from '../../db/connection';
 import { userIdOf } from '../../utils/user';
 import { addToGroceryList } from '../groceries';
+import { reportError } from '../../utils/error-report';
 
 interface IngredientInput {
   name: string;
@@ -45,7 +46,7 @@ export async function getDishes(req: Request, res: Response) {
     );
     res.json(result.rows);
   } catch (err: any) {
-    console.error('Error fetching dishes:', err.message);
+    reportError('Error fetching dishes', err);
     res.status(500).json({ error: 'Failed to fetch dishes' });
   }
 }
@@ -70,7 +71,7 @@ export async function createDish(req: Request, res: Response) {
     res.status(201).json(full.rows[0]);
   } catch (err: any) {
     await client?.query('ROLLBACK').catch(() => {});
-    console.error('Error creating dish:', err.message);
+    reportError('Error creating dish', err);
     res.status(500).json({ error: 'Failed to create dish' });
   } finally {
     client?.release();
@@ -119,7 +120,7 @@ export async function updateDish(req: Request, res: Response) {
     res.json(full.rows[0]);
   } catch (err: any) {
     await client?.query('ROLLBACK').catch(() => {});
-    console.error('Error updating dish:', err.message);
+    reportError('Error updating dish', err);
     res.status(500).json({ error: 'Failed to update dish' });
   } finally {
     client?.release();
@@ -137,7 +138,7 @@ export async function deleteDish(req: Request, res: Response) {
     }
     res.json({ message: 'Dish deleted', id: parseInt(id) });
   } catch (err: any) {
-    console.error('Error deleting dish:', err.message);
+    reportError('Error deleting dish', err);
     res.status(500).json({ error: 'Failed to delete dish' });
   }
 }
@@ -179,7 +180,7 @@ export async function dishToGroceries(req: Request, res: Response) {
     res.json(outcome);
   } catch (err: any) {
     await client?.query('ROLLBACK').catch(() => {});
-    console.error('Error adding dish to groceries:', err.message);
+    reportError('Error adding dish to groceries', err);
     res.status(500).json({ error: 'Failed to add ingredients' });
   } finally {
     client?.release();

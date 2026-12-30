@@ -5,6 +5,7 @@ import { userIdOf } from '../utils/user';
 import { ensureUserCategories } from '../services/categories';
 import { loadCategoryStates, loadSchedule, LIMIT_DATE } from '../services/reserved';
 import { joinChoice, periodAt, periodIndex, periodNumber, scheduledPayday } from '../services/budget-math';
+import { reportError } from '../utils/error-report';
 
 export const ALLOWED_BUDGET_GROUPS = ['needs', 'wants', 'tithes', 'savings', 'debt_payments'] as const;
 
@@ -36,7 +37,7 @@ export async function fetchUserAllocations(userId: number): Promise<AllocationIt
       }));
     }
   } catch (err: any) {
-    console.error('Error reading user budget allocations:', err.message);
+    reportError('Error reading user budget allocations', err);
   }
   return DEFAULT_ALLOCATIONS;
 }
@@ -48,7 +49,7 @@ export async function getAllocation(req: Request, res: Response) {
     const allocations = await fetchUserAllocations(userId);
     res.json({ allocations });
   } catch (err: any) {
-    console.error('Error fetching budget allocation:', err.message);
+    reportError('Error fetching budget allocation', err);
     res.status(500).json({ error: 'Failed to fetch budget allocations' });
   }
 }
@@ -113,7 +114,7 @@ export async function updateAllocation(req: Request, res: Response) {
     const updated = await fetchUserAllocations(userId);
     res.json({ ok: true, allocations: updated });
   } catch (err: any) {
-    console.error('Error updating budget allocations:', err.message);
+    reportError('Error updating budget allocations', err);
     res.status(500).json({ error: 'Failed to save budget allocations' });
   }
 }
@@ -187,7 +188,7 @@ export async function getBudgets(req: Request, res: Response) {
       groups: groupsSummary,
     });
   } catch (err: any) {
-    console.error('Error fetching budgets:', err.message);
+    reportError('Error fetching budgets', err);
     res.status(500).json({ error: 'Failed to fetch budgets' });
   }
 }
@@ -245,7 +246,7 @@ export async function createBudget(req: Request, res: Response) {
 
     res.status(201).json(full.rows[0]);
   } catch (err: any) {
-    console.error('Error creating budget:', err.message);
+    reportError('Error creating budget', err);
     res.status(500).json({ error: 'Failed to create budget' });
   }
 }
@@ -278,7 +279,7 @@ export async function copyBudgets(req: Request, res: Response) {
     );
     res.json({ copied: result.rows.length });
   } catch (err: any) {
-    console.error('Error copying budgets:', err.message);
+    reportError('Error copying budgets', err);
     res.status(500).json({ error: 'Failed to copy the limits' });
   }
 }
@@ -301,7 +302,7 @@ export async function joinPeriods(req: Request, res: Response) {
     }
     res.json({ joined });
   } catch (err: any) {
-    console.error('Error joining pay periods:', err.message);
+    reportError('Error joining pay periods', err);
     res.status(500).json({ error: 'Could not change the pay periods' });
   }
 }
@@ -318,7 +319,7 @@ export async function deleteBudget(req: Request, res: Response) {
     }
     res.json({ message: 'Budget deleted', id: parseInt(id) });
   } catch (err: any) {
-    console.error('Error deleting budget:', err.message);
+    reportError('Error deleting budget', err);
     res.status(500).json({ error: 'Failed to delete budget' });
   }
 }
@@ -363,7 +364,7 @@ export async function suggestBudgets(req: Request, res: Response) {
       categories: categories.rows,
     });
   } catch (err: any) {
-    console.error('Error suggesting budgets:', err.message);
+    reportError('Error suggesting budgets', err);
     res.status(500).json({ error: 'Failed to generate suggestions' });
   }
 }

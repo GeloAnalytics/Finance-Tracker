@@ -3,6 +3,7 @@ import pool from '../../db/connection';
 import { userIdOf } from '../../utils/user';
 import { addToGroceryList } from '../groceries';
 import { mealRangeSchema } from './schemas';
+import { reportError } from '../../utils/error-report';
 
 const ENTRY_SELECT = `
   SELECT e.id, e.date, e.slot, e.dish_id, COALESCE(d.name, e.title) AS title, d.kind AS dish_kind
@@ -25,7 +26,7 @@ export async function getMeals(req: Request, res: Response) {
     );
     res.json(result.rows);
   } catch (err: any) {
-    console.error('Error fetching meals:', err.message);
+    reportError('Error fetching meals', err);
     res.status(500).json({ error: 'Failed to fetch meals' });
   }
 }
@@ -56,7 +57,7 @@ export async function createMeal(req: Request, res: Response) {
     const full = await pool.query(`${ENTRY_SELECT} WHERE e.id = $1 AND e.user_id = $2`, [inserted.rows[0].id, userId]);
     res.status(201).json(full.rows[0]);
   } catch (err: any) {
-    console.error('Error creating meal:', err.message);
+    reportError('Error creating meal', err);
     res.status(500).json({ error: 'Failed to plan meal' });
   }
 }
@@ -99,7 +100,7 @@ export async function updateMeal(req: Request, res: Response) {
     const full = await pool.query(`${ENTRY_SELECT} WHERE e.id = $1 AND e.user_id = $2`, [id, userId]);
     res.json(full.rows[0]);
   } catch (err: any) {
-    console.error('Error updating meal:', err.message);
+    reportError('Error updating meal', err);
     res.status(500).json({ error: 'Failed to update meal' });
   }
 }
@@ -115,7 +116,7 @@ export async function deleteMeal(req: Request, res: Response) {
     }
     res.json({ message: 'Meal removed', id: parseInt(id) });
   } catch (err: any) {
-    console.error('Error deleting meal:', err.message);
+    reportError('Error deleting meal', err);
     res.status(500).json({ error: 'Failed to remove meal' });
   }
 }
@@ -146,7 +147,7 @@ export async function mealsToGroceries(req: Request, res: Response) {
     res.json(outcome);
   } catch (err: any) {
     await client?.query('ROLLBACK').catch(() => {});
-    console.error('Error building shopping list:', err.message);
+    reportError('Error building shopping list', err);
     res.status(500).json({ error: 'Failed to build shopping list' });
   } finally {
     client?.release();

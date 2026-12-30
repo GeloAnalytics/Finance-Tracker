@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import pool from '../db/connection';
+import { reportError } from '../utils/error-report';
 
 function parseUserId(value: string): number | null {
   const id = Number(value);
@@ -22,7 +23,7 @@ export async function listUsers(req: Request, res: Response) {
     );
     res.json({ data: result.rows, limit, offset });
   } catch (err: any) {
-    console.error('Error listing users:', err.message);
+    reportError('Error listing users', err);
     res.status(500).json({ error: 'Failed to list users' });
   }
 }
@@ -78,7 +79,7 @@ export async function getUserOverview(req: Request, res: Response) {
       },
     });
   } catch (err: any) {
-    console.error('Error reading user overview:', err.message);
+    reportError('Error reading user overview', err);
     res.status(500).json({ error: 'Failed to read user overview' });
   }
 }

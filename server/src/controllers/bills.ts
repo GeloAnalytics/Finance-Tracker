@@ -3,6 +3,7 @@ import pool from '../db/connection';
 import { getToday } from '../utils/dates';
 import { userIdOf } from '../utils/user';
 import { nextMonthlyDate } from '../services/budget-math';
+import { reportError } from '../utils/error-report';
 
 // GET /api/bills?item_type=bill|to_buy&status=pending|completed
 export async function getBills(req: Request, res: Response) {
@@ -58,7 +59,7 @@ export async function getBills(req: Request, res: Response) {
       total_pending_to_buy: totalPendingToBuy,
     });
   } catch (err: any) {
-    console.error('Error fetching bills & to-buy items:', err.message);
+    reportError('Error fetching bills & to-buy items', err);
     res.status(500).json({ error: 'Failed to fetch bills & items' });
   }
 }
@@ -100,7 +101,7 @@ export async function createBill(req: Request, res: Response) {
 
     res.status(201).json(full.rows[0]);
   } catch (err: any) {
-    console.error('Error creating bill / item:', err.message);
+    reportError('Error creating bill / item', err);
     res.status(500).json({ error: 'Failed to create item' });
   }
 }
@@ -200,7 +201,7 @@ export async function updateBill(req: Request, res: Response) {
 
     res.json(full.rows[0]);
   } catch (err: any) {
-    console.error('Error updating bill / item:', err.message);
+    reportError('Error updating bill / item', err);
     res.status(500).json({ error: 'Failed to update item' });
   }
 }
@@ -218,7 +219,7 @@ export async function deleteBill(req: Request, res: Response) {
 
     res.json({ message: 'Item deleted', id: parseInt(id) });
   } catch (err: any) {
-    console.error('Error deleting bill / item:', err.message);
+    reportError('Error deleting bill / item', err);
     res.status(500).json({ error: 'Failed to delete item' });
   }
 }
@@ -304,7 +305,7 @@ export async function payOrBuyItem(req: Request, res: Response) {
     });
   } catch (err: any) {
     await client?.query('ROLLBACK').catch(() => {});
-    console.error('Error completing bill / purchase:', err.message);
+    reportError('Error completing bill / purchase', err);
     res.status(500).json({ error: 'Failed to process item completion' });
   } finally {
     client?.release();

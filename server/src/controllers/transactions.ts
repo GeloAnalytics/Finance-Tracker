@@ -6,6 +6,7 @@ import { userIdOf } from '../utils/user';
 import { withTransaction } from '../utils/db';
 import { applyPaymentChange, paymentEffect, reopenPaidItem } from '../services/ledger';
 import { isLending, LendingError, loanForEntry, tidyLoan } from '../services/lending';
+import { reportError } from '../utils/error-report';
 
 /** Categories sort income and spending; borrowed and lent money is neither. */
 const hasCategory = (type: string) => type === 'income' || type === 'expense';
@@ -81,7 +82,7 @@ export async function getTransactions(req: Request, res: Response) {
       offset,
     });
   } catch (err: any) {
-    console.error('Error fetching transactions:', err.message);
+    reportError('Error fetching transactions', err);
     res.status(500).json({ error: 'Failed to fetch transactions' });
   }
 }
@@ -129,7 +130,7 @@ export async function createTransaction(req: Request, res: Response) {
     res.status(201).json(full.rows[0]);
   } catch (err: any) {
     if (err instanceof LendingError) return res.status(err.status).json({ error: err.message });
-    console.error('Error creating transaction:', err.message);
+    reportError('Error creating transaction', err);
     res.status(500).json({ error: 'Failed to create transaction' });
   }
 }
@@ -227,7 +228,7 @@ export async function updateTransaction(req: Request, res: Response) {
     res.json(full.rows[0]);
   } catch (err: any) {
     if (err instanceof LendingError) return res.status(err.status).json({ error: err.message });
-    console.error('Error updating transaction:', err.message);
+    reportError('Error updating transaction', err);
     res.status(500).json({ error: 'Failed to update transaction' });
   }
 }
@@ -253,7 +254,7 @@ export async function deleteTransaction(req: Request, res: Response) {
     }
     res.json({ message: 'Transaction deleted', id: parseInt(id) });
   } catch (err: any) {
-    console.error('Error deleting transaction:', err.message);
+    reportError('Error deleting transaction', err);
     res.status(500).json({ error: 'Failed to delete transaction' });
   }
 }
