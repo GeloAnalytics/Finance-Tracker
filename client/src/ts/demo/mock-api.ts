@@ -963,11 +963,6 @@ function sendMessage(message: string): Promise<ChatMessage> {
   });
 }
 
-// The demo's answers are built in, so anyone may ask.
-function getAdvisorStatus(): Promise<{ enabled: boolean }> {
-  return Promise.resolve({ enabled: true });
-}
-
 function getChatHistory(): Promise<ChatMessage[]> {
   return delay().then(() => [...getDemoData().chatMessages]);
 }
@@ -1012,7 +1007,6 @@ export const mockApi = {
   ...moneyMockApi,
   spendReserve,
   sendMessage,
-  getAdvisorStatus,
   getChatHistory,
   clearChatHistory,
 

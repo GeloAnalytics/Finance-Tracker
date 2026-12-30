@@ -13,7 +13,6 @@ process.env.NODE_ENV = 'production';
 process.env.JWT_SECRET = 'smoke-test-secret-0123456789abcdef0123456789';
 process.env.GEMINI_API_KEY = 'your_gemini_api_key_here'; // never call Gemini
 delete process.env.ADMIN_EMAIL;
-delete process.env.ADVISOR_EMAILS;
 delete process.env.ADMIN_PASSWORD_HASH;
 delete process.env.VERCEL;
 
@@ -1165,16 +1164,7 @@ async function main() {
   assert.equal(history.length, 50);
   assert.equal(history[0].content, 'message 10');
   assert.equal(history[49].content, 'message 59');
-  // The Advisor answers only the accounts named in ADVISOR_EMAILS.
-  delete process.env.ADVISOR_EMAILS;
-  assert.equal((await call('get', '/advisor/status')).enabled, false);
-  const asked = (await call('get', '/advisor/history')).length;
-  await call('post', '/advisor/chat', { message: 'hello' }, 403);
-  assert.equal((await call('get', '/advisor/history')).length, asked, 'a refused question is not saved');
-  process.env.ADVISOR_EMAILS = (await call('get', '/account/export')).account.email;
-  assert.equal((await call('get', '/advisor/status')).enabled, true);
   assert.match((await call('post', '/advisor/chat', { message: 'hello' })).content, /not configured/);
-  delete process.env.ADVISOR_EMAILS;
 
   await accountSettings({ name, call, userId: registration.body.user.id, firstSession: headers });
   const leftovers = await pool.query(
