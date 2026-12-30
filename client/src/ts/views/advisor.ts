@@ -8,22 +8,6 @@ export const renderAdvisor = async () => {
   const container = document.getElementById('page-container');
   if (!container) return;
 
-  // The server decides who may ask; if it cannot say, it still refuses the question.
-  const { enabled } = await api.getAdvisorStatus().catch(() => ({ enabled: true }));
-  if (!enabled) {
-    container.innerHTML = `
-      <div class="page-header">
-        <div>
-          <h2 class="page-title">Advisor</h2>
-        </div>
-      </div>
-      <section class="card">
-        <p class="muted">The Advisor is turned off for this account. Nothing you enter is sent to Google. <a href="/privacy.html">Privacy</a></p>
-      </section>
-    `;
-    return;
-  }
-
   container.innerHTML = `
     <div class="page-header">
       <div>
