@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import pool from '../db/connection';
 import { randomUUID } from 'node:crypto';
 import { AUTH_COOKIE_NAME, JWT_ALGORITHM, SESSION_USER_SQL, extractToken, sessionParams, verifySession } from '../middleware/auth';
+import { reportError } from '../utils/error-report';
 
 const TOKEN_TTL = '7d';
 const COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
@@ -110,8 +111,8 @@ export async function register(req: Request, res: Response) {
       user: { id: user.id, username: user.username, email: user.email, role: user.role || 'user' },
     });
   } catch (err: any) {
-    console.error('Error during registration:', err.message);
     if (err?.code === '23505') return res.status(400).json({ error: 'Email or username is already registered' });
+    reportError('Error during registration', err);
     return res.status(500).json({ error: 'Registration failed' });
   }
 }
@@ -152,7 +153,7 @@ export async function login(req: Request, res: Response) {
         }
       }
     } catch (err: any) {
-      console.error('Error during login:', err.message);
+      reportError('Error during login', err);
       return res.status(503).json({ error: 'Authentication service unavailable' });
     }
   }
@@ -203,7 +204,7 @@ export async function logout(req: Request, res: Response) {
       // Rows only matter until the token would have expired anyway.
       pool.query('DELETE FROM revoked_tokens WHERE expires_at < NOW()').catch(() => {});
     } catch (err: any) {
-      console.error('Could not record logout:', err.message);
+      reportError('Could not record logout', err);
       return res.status(503).json({ error: 'Logged out on this device, but the session could not be ended everywhere. Try again.' });
     }
   }

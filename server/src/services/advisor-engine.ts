@@ -4,6 +4,7 @@ import { getToday } from '../utils/dates';
 import { loadCategoryStates, loadSchedule, PaySchedule } from './reserved';
 import { joinChoice, periodAt, Period } from './budget-math';
 import { loadOverview } from './overview';
+import { reportError } from '../utils/error-report';
 
 // Tried in this order. The lighter model goes first as it is less likely to be overloaded.
 const DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash'];
@@ -22,6 +23,7 @@ async function generateWithFallback(
   ai: GoogleGenAI,
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
 ): Promise<string | null> {
+  let lastError: unknown = new Error('empty response');
   for (const model of modelsToTry()) {
     try {
       const response = await ai.models.generateContent({
@@ -33,8 +35,10 @@ async function generateWithFallback(
       console.error(`Error calling Gemini API (${model}): empty response`);
     } catch (error: any) {
       console.error(`Error calling Gemini API (${model}):`, error);
+      lastError = error;
     }
   }
+  reportError('No Gemini model answered', lastError);
   return null;
 }
 
@@ -93,7 +97,7 @@ async function getRecentChatHistory(userId: number, limit = 8): Promise<{ role: 
     );
     return result.rows;
   } catch (err: any) {
-    console.error('Error fetching chat history context:', err.message);
+    reportError('Error fetching chat history context', err);
     return [];
   }
 }

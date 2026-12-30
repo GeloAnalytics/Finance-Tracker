@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import pool from '../../db/connection';
 import { userIdOf } from '../../utils/user';
+import { reportError } from '../../utils/error-report';
 
 const PRIORITY_ORDER = `CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END`;
 
@@ -32,7 +33,7 @@ export async function getTasks(req: Request, res: Response) {
       subtasks: subtasks.rows.filter((sub: any) => sub.parent_id === task.id),
     })));
   } catch (err: any) {
-    console.error('Error fetching tasks:', err.message);
+    reportError('Error fetching tasks', err);
     res.status(500).json({ error: 'Failed to fetch tasks' });
   }
 }
@@ -69,7 +70,7 @@ export async function createTask(req: Request, res: Response) {
     );
     res.status(201).json({ ...result.rows[0], subtasks: [] });
   } catch (err: any) {
-    console.error('Error creating task:', err.message);
+    reportError('Error creating task', err);
     res.status(500).json({ error: 'Failed to create task' });
   }
 }
@@ -127,7 +128,7 @@ export async function updateTask(req: Request, res: Response) {
     }
     res.json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error updating task:', err.message);
+    reportError('Error updating task', err);
     res.status(500).json({ error: 'Failed to update task' });
   }
 }
@@ -143,7 +144,7 @@ export async function deleteTask(req: Request, res: Response) {
     }
     res.json({ message: 'Task deleted', id: parseInt(id) });
   } catch (err: any) {
-    console.error('Error deleting task:', err.message);
+    reportError('Error deleting task', err);
     res.status(500).json({ error: 'Failed to delete task' });
   }
 }

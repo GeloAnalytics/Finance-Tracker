@@ -1,5 +1,7 @@
 // OneHarbor — SPA Router
 
+import { reportBrowserError } from './error-report.js';
+
 type RenderFunction = () => void | Promise<void>;
 
 const routes: Record<string, RenderFunction> = {};
@@ -99,6 +101,7 @@ export function initRouter() {
             // render fails. Keep the error visible for debugging while the
             // transition cleanup below restores the container state.
             console.error(`Failed to render route: ${page}`, error);
+            reportBrowserError(error);
             if (thisTransition === transitionId && getHashPage() === page) {
               container.innerHTML = '<div class="empty-state">This page could not load. Check your connection and try again.</div>';
             }

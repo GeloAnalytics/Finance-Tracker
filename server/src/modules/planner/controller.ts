@@ -6,6 +6,7 @@ import { periodAt } from '../../services/budget-math';
 import { buildPlan, usualLimits } from '../../services/planner';
 import { loadPlanInputs } from '../../services/plan-data';
 import { saveLimit } from '../../controllers/budgets';
+import { reportError } from '../../utils/error-report';
 
 const money = (value: unknown) => Number(value ?? 0);
 const ITEM_COLUMNS = 'id, name, amount, pay_slot';
@@ -20,7 +21,7 @@ export async function getPlan(req: Request, res: Response) {
     const [input] = await loadPlanInputs(userIdOf(req), [date], today);
     res.json(buildPlan(input));
   } catch (err: any) {
-    console.error('Error building plan:', err.message);
+    reportError('Error building plan', err);
     res.status(500).json({ error: 'Failed to load the plan' });
   }
 }
@@ -36,7 +37,7 @@ export async function createItem(req: Request, res: Response) {
     );
     res.status(201).json(item(result.rows[0]));
   } catch (err: any) {
-    console.error('Error adding expected income:', err.message);
+    reportError('Error adding expected income', err);
     res.status(500).json({ error: 'Failed to add the income' });
   }
 }
@@ -58,7 +59,7 @@ export async function updateItem(req: Request, res: Response) {
     if (result.rows.length === 0) return res.status(404).json({ error: 'That line is no longer there' });
     res.json(item(result.rows[0]));
   } catch (err: any) {
-    console.error('Error updating expected income:', err.message);
+    reportError('Error updating expected income', err);
     res.status(500).json({ error: 'Failed to save the income' });
   }
 }
@@ -71,7 +72,7 @@ export async function deleteItem(req: Request, res: Response) {
     if (result.rows.length === 0) return res.status(404).json({ error: 'That line is no longer there' });
     res.json({ message: 'Removed', id: Number(req.params.id) });
   } catch (err: any) {
-    console.error('Error deleting expected income:', err.message);
+    reportError('Error deleting expected income', err);
     res.status(500).json({ error: 'Failed to remove the line' });
   }
 }
@@ -88,7 +89,7 @@ export async function setExcluded(req: Request, res: Response) {
     );
     res.json({ excluded });
   } catch (err: any) {
-    console.error('Error changing plan exclusion:', err.message);
+    reportError('Error changing plan exclusion', err);
     res.status(500).json({ error: 'Failed to save that' });
   }
 }
@@ -106,7 +107,7 @@ export async function fillLimits(req: Request, res: Response) {
     }
     res.json({ added: limits.length });
   } catch (err: any) {
-    console.error('Error filling limits:', err.message);
+    reportError('Error filling limits', err);
     res.status(500).json({ error: 'Failed to fill in the limits' });
   }
 }

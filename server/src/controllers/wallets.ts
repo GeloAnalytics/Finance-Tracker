@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import pool from '../db/connection';
 import { getToday } from '../utils/dates';
 import { userIdOf } from '../utils/user';
+import { reportError } from '../utils/error-report';
 
 const NET = "COALESCE(SUM(CASE WHEN type IN ('expense', 'lent') THEN -amount ELSE amount END), 0)";
 const cents = (value: number) => Math.round(value * 100) / 100;
@@ -35,7 +36,7 @@ export async function getWallets(req: Request, res: Response) {
     const total = cents(opening + Number(net.rows[0].total));
     res.json({ data: wallets.rows, total, unassigned: cents(total - inWallets), transfers: transfers.rows });
   } catch (err: any) {
-    console.error('Error fetching wallets:', err.message);
+    reportError('Error fetching wallets', err);
     res.status(500).json({ error: 'Failed to fetch wallets' });
   }
 }
@@ -50,7 +51,7 @@ export async function createWallet(req: Request, res: Response) {
     );
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error creating wallet:', err.message);
+    reportError('Error creating wallet', err);
     res.status(500).json({ error: 'Failed to create wallet' });
   }
 }
@@ -68,7 +69,7 @@ export async function updateWallet(req: Request, res: Response) {
     if (!result || result.rows.length === 0) return res.status(404).json({ error: 'Wallet not found' });
     res.json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error updating wallet:', err.message);
+    reportError('Error updating wallet', err);
     res.status(500).json({ error: 'Failed to update wallet' });
   }
 }
@@ -82,7 +83,7 @@ export async function deleteWallet(req: Request, res: Response) {
     if (!result || result.rows.length === 0) return res.status(404).json({ error: 'Wallet not found' });
     res.json({ message: 'Wallet deleted', id });
   } catch (err: any) {
-    console.error('Error deleting wallet:', err.message);
+    reportError('Error deleting wallet', err);
     res.status(500).json({ error: 'Failed to delete wallet' });
   }
 }
@@ -98,7 +99,7 @@ export async function createTransfer(req: Request, res: Response) {
     );
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error moving money:', err.message);
+    reportError('Error moving money', err);
     res.status(500).json({ error: 'Failed to move the money' });
   }
 }
@@ -112,7 +113,7 @@ export async function deleteTransfer(req: Request, res: Response) {
     if (!result || result.rows.length === 0) return res.status(404).json({ error: 'Transfer not found' });
     res.json({ message: 'Transfer deleted', id });
   } catch (err: any) {
-    console.error('Error deleting transfer:', err.message);
+    reportError('Error deleting transfer', err);
     res.status(500).json({ error: 'Failed to delete the transfer' });
   }
 }

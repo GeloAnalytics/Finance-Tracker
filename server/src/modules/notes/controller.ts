@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import pool from '../../db/connection';
 import { userIdOf } from '../../utils/user';
+import { reportError } from '../../utils/error-report';
 
 // Vercel refuses request bodies over 4.5 MB, and files are kept in the database.
 export const MAX_FILE_BYTES = 3 * 1024 * 1024;
@@ -55,7 +56,7 @@ export async function getNotes(req: Request, res: Response) {
       attachments: files.rows.filter((file: any) => file.note_id === note.id),
     })));
   } catch (err: any) {
-    console.error('Error fetching notes:', err.message);
+    reportError('Error fetching notes', err);
     res.status(500).json({ error: 'Failed to fetch notes' });
   }
 }
@@ -70,7 +71,7 @@ export async function createNote(req: Request, res: Response) {
     );
     res.status(201).json({ ...result.rows[0], attachments: [] });
   } catch (err: any) {
-    console.error('Error creating note:', err.message);
+    reportError('Error creating note', err);
     res.status(500).json({ error: 'Failed to save the note' });
   }
 }
@@ -95,7 +96,7 @@ export async function updateNote(req: Request, res: Response) {
     if (result.rows.length === 0) return res.status(404).json({ error: 'Note not found' });
     res.json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error updating note:', err.message);
+    reportError('Error updating note', err);
     res.status(500).json({ error: 'Failed to save the note' });
   }
 }
@@ -108,7 +109,7 @@ export async function deleteNote(req: Request, res: Response) {
     if (result.rows.length === 0) return res.status(404).json({ error: 'Note not found' });
     res.json({ message: 'Note deleted', id: Number(req.params.id) });
   } catch (err: any) {
-    console.error('Error deleting note:', err.message);
+    reportError('Error deleting note', err);
     res.status(500).json({ error: 'Failed to delete the note' });
   }
 }
@@ -155,7 +156,7 @@ export async function addAttachment(req: Request, res: Response) {
     if (result.rows.length === 0) return res.status(404).json({ error: 'Note not found' });
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error saving attachment:', err.message);
+    reportError('Error saving attachment', err);
     res.status(500).json({ error: 'Failed to save the file' });
   }
 }
@@ -174,7 +175,7 @@ export async function getAttachment(req: Request, res: Response) {
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);
     res.send(file.data);
   } catch (err: any) {
-    console.error('Error reading attachment:', err.message);
+    reportError('Error reading attachment', err);
     res.status(500).json({ error: 'Failed to open the file' });
   }
 }
@@ -189,7 +190,7 @@ export async function deleteAttachment(req: Request, res: Response) {
     if (result.rows.length === 0) return res.status(404).json({ error: 'File not found' });
     res.json({ message: 'File removed', id: Number(req.params.attachmentId) });
   } catch (err: any) {
-    console.error('Error deleting attachment:', err.message);
+    reportError('Error deleting attachment', err);
     res.status(500).json({ error: 'Failed to remove the file' });
   }
 }

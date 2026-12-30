@@ -4,6 +4,7 @@ import pool from '../db/connection';
 import { getToday } from '../utils/dates';
 import { userIdOf } from '../utils/user';
 import { withTransaction } from '../utils/db';
+import { reportError } from '../utils/error-report';
 
 const idOf = (value: string) => {
   const id = Number(value);
@@ -16,7 +17,7 @@ export async function getReserves(req: Request, res: Response) {
     const result = await pool.query('SELECT * FROM reserves WHERE user_id = $1 ORDER BY id', [userIdOf(req)]);
     res.json({ data: result.rows, total: result.rows.reduce((sum: number, r: any) => sum + Number(r.amount), 0) });
   } catch (err: any) {
-    console.error('Error fetching set-aside money:', err.message);
+    reportError('Error fetching set-aside money', err);
     res.status(500).json({ error: 'Failed to fetch set-aside money' });
   }
 }
@@ -31,7 +32,7 @@ export async function createReserve(req: Request, res: Response) {
     );
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error setting money aside:', err.message);
+    reportError('Error setting money aside', err);
     res.status(500).json({ error: 'Failed to set the money aside' });
   }
 }
@@ -49,7 +50,7 @@ export async function updateReserve(req: Request, res: Response) {
     if (!result || result.rows.length === 0) return res.status(404).json({ error: 'Not found' });
     res.json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error updating set-aside money:', err.message);
+    reportError('Error updating set-aside money', err);
     res.status(500).json({ error: 'Failed to update' });
   }
 }
@@ -63,7 +64,7 @@ export async function deleteReserve(req: Request, res: Response) {
     if (!result || result.rows.length === 0) return res.status(404).json({ error: 'Not found' });
     res.json({ message: 'Removed', id });
   } catch (err: any) {
-    console.error('Error removing set-aside money:', err.message);
+    reportError('Error removing set-aside money', err);
     res.status(500).json({ error: 'Failed to remove' });
   }
 }
@@ -96,7 +97,7 @@ export async function spendReserve(req: Request, res: Response) {
 
     res.status(outcome.status).json(outcome.body);
   } catch (err: any) {
-    console.error('Error spending set-aside money:', err.message);
+    reportError('Error spending set-aside money', err);
     res.status(500).json({ error: 'Failed to record the spending' });
   }
 }

@@ -147,13 +147,14 @@ Add a migration for every change and mirror it in `init.ts`; CI runs both agains
 - Behind a proxy, `TRUST_PROXY` sets the hop count (default 1 on Vercel).
 - Database TLS certificates are verified only when `DB_CA_CERT` or `DB_SSL_REJECT_UNAUTHORIZED=true` is set; the server logs a warning otherwise.
 - The advisor sends the question, recent chat and a financial summary to Google Gemini. The chat screen says so.
+- Error reports go to Sentry only when `SENTRY_DSN` is set. `utils/error-report.ts` builds each one from the failing operation, the kind and code of the error, the app page and the code position. Messages, request data, accounts and addresses are never included, because error messages can quote what someone typed. Browser errors go through `POST /api/client-errors`, so the Content-Security-Policy stays closed. Identical server errors are sent once a minute, and each server instance sends at most 30 reports an hour.
 - The Android app disables device backup, so the stored session is not copied off the phone.
 
 ---
 
 ## 7. API Reference
 
-All routes are under `/api` and need a session, except `/api/auth/*` and `/api/health`. In the home-module routes, an `:id` that is not a whole number from 1 to 2147483647 is a 400.
+All routes are under `/api` and need a session, except `/api/auth/*`, `/api/client-errors` and `/api/health`. In the home-module routes, an `:id` that is not a whole number from 1 to 2147483647 is a 400.
 
 | Area | Routes |
 |---|---|
@@ -177,6 +178,7 @@ All routes are under `/api` and need a session, except `/api/auth/*` and `/api/h
 | Advisor | `POST /advisor/chat`, `GET`/`DELETE /advisor/history` |
 | Account | `GET /account/export`, `POST /account/password` (`current_password`, `new_password`), `POST /account/logout-all`, `DELETE /account` (`password`), `PUT /account/paydays` (`days`, empty for calendar months). Password checks are limited to 10 per account per 15 minutes |
 | Admin | `GET /admin/users`, `GET /admin/users/:id/overview` (logged, read-only) |
+| Error reports | `POST /client-errors` (`type`, `page`, `frames`), 10 per address per 10 minutes and 100 a day in total |
 | Health | `GET /health` |
 
 ---

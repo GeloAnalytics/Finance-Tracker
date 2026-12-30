@@ -3,6 +3,7 @@ import pool from '../../db/connection';
 import { userIdOf } from '../../utils/user';
 import { withTransaction } from '../../utils/db';
 import { loadLoans, loanToLendUnder } from '../../services/lending';
+import { reportError } from '../../utils/error-report';
 
 // GET /api/lending: everyone the user lent money to, and what each still owes.
 export async function getLoans(req: Request, res: Response) {
@@ -10,7 +11,7 @@ export async function getLoans(req: Request, res: Response) {
     const data = await loadLoans(userIdOf(req));
     res.json({ data, total_owed: Math.round(data.reduce((sum, loan) => sum + loan.owed, 0) * 100) / 100 });
   } catch (err: any) {
-    console.error('Error fetching money lent:', err.message);
+    reportError('Error fetching money lent', err);
     res.status(500).json({ error: 'Failed to load the money you lent' });
   }
 }
@@ -28,7 +29,7 @@ export async function addUntracked(req: Request, res: Response) {
     });
     res.status(201).json(loan);
   } catch (err: any) {
-    console.error('Error adding money lent:', err.message);
+    reportError('Error adding money lent', err);
     res.status(500).json({ error: 'Failed to save the money you lent' });
   }
 }
@@ -48,7 +49,7 @@ export async function updateLoan(req: Request, res: Response) {
     if (!result.rows.length) return res.status(404).json({ error: 'Not found' });
     res.json((await loadLoans(userId, pool, id))[0]);
   } catch (err: any) {
-    console.error('Error updating money lent:', err.message);
+    reportError('Error updating money lent', err);
     res.status(500).json({ error: 'Failed to save the change' });
   }
 }
@@ -61,7 +62,7 @@ export async function deleteLoan(req: Request, res: Response) {
     if (!result.rows.length) return res.status(404).json({ error: 'Not found' });
     res.json({ message: 'Removed', id });
   } catch (err: any) {
-    console.error('Error removing money lent:', err.message);
+    reportError('Error removing money lent', err);
     res.status(500).json({ error: 'Failed to remove it' });
   }
 }

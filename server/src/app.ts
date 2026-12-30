@@ -21,6 +21,8 @@ import adminRoutes from './routes/admin';
 import accountRoutes from './routes/account';
 import { requireAdmin } from './middleware/auth';
 import { initializeDatabase } from './db/init';
+import clientErrorRoutes from './routes/client-errors';
+import { reportError } from './utils/error-report';
 
 dotenv.config();
 
@@ -64,7 +66,7 @@ if (process.env.VERCEL) {
       await ensureVercelDatabase();
       next();
     } catch (err: any) {
-      console.error('Vercel database initialization failed:', err.message);
+      reportError('Vercel database initialization failed', err);
       res.status(503).json({ error: 'Database unavailable' });
     }
   });
@@ -143,6 +145,7 @@ if (process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test') {
 
 // Auth routes are unprotected (login must be reachable before a session exists)
 app.use('/api/auth', authRoutes);
+app.use('/api/client-errors', clientErrorRoutes);
 
 // API Routes (all require an authenticated session)
 app.use('/api/transactions', requireAuth, transactionRoutes);
@@ -186,6 +189,14 @@ app.get('/api/health', async (_req, res) => {
     name: 'OneHarbor API',
     database,
   });
+});
+
+// Anything a route did not handle itself. Bad requests (4xx) are not faults.
+app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if ((err?.status ?? 500) < 500) return next(err);
+  reportError('Unhandled error', err);
+  if (res.headersSent) return next(err);
+  res.status(500).json({ error: 'Something went wrong' });
 });
 
 export default app;

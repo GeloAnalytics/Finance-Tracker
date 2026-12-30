@@ -4,6 +4,7 @@ import { userIdOf } from '../utils/user';
 import { getToday } from '../utils/dates';
 import { withTransaction } from '../utils/db';
 import { categoryForGroup, ensureUserCategories } from '../services/categories';
+import { reportError } from '../utils/error-report';
 
 // GET /api/savings
 export async function getSavingsGoals(req: Request, res: Response) {
@@ -20,7 +21,7 @@ export async function getSavingsGoals(req: Request, res: Response) {
       overall_progress: totalTarget > 0 ? Math.round((totalSaved / totalTarget) * 100) : 0,
     });
   } catch (err: any) {
-    console.error('Error fetching savings goals:', err.message);
+    reportError('Error fetching savings goals', err);
     res.status(500).json({ error: 'Failed to fetch savings goals' });
   }
 }
@@ -38,7 +39,7 @@ export async function createSavingsGoal(req: Request, res: Response) {
     );
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error creating savings goal:', err.message);
+    reportError('Error creating savings goal', err);
     res.status(500).json({ error: 'Failed to create savings goal' });
   }
 }
@@ -82,7 +83,7 @@ export async function updateSavingsGoal(req: Request, res: Response) {
     if (result.rows.length === 0) return res.status(404).json({ error: 'Savings goal not found' });
     res.json(result.rows[0]);
   } catch (err: any) {
-    console.error('Error updating savings goal:', err.message);
+    reportError('Error updating savings goal', err);
     res.status(500).json({ error: 'Failed to update savings goal' });
   }
 }
@@ -97,7 +98,7 @@ export async function deleteSavingsGoal(req: Request, res: Response) {
     if (result.rows.length === 0) return res.status(404).json({ error: 'Savings goal not found' });
     res.json({ message: 'Savings goal deleted', id: parseInt(id) });
   } catch (err: any) {
-    console.error('Error deleting savings goal:', err.message);
+    reportError('Error deleting savings goal', err);
     res.status(500).json({ error: 'Failed to delete savings goal' });
   }
 }
@@ -135,7 +136,7 @@ export async function contributeSavings(req: Request, res: Response) {
     if (!goal) return res.status(404).json({ error: 'Savings goal not found' });
     res.json(goal);
   } catch (err: any) {
-    console.error('Error contributing to savings goal:', err.message);
+    reportError('Error contributing to savings goal', err);
     res.status(500).json({ error: 'Failed to contribute to savings goal' });
   }
 }
@@ -176,7 +177,7 @@ export async function withdrawSavings(req: Request, res: Response) {
 
     res.status(outcome.status).json(outcome.body);
   } catch (err: any) {
-    console.error('Error withdrawing from savings goal:', err.message);
+    reportError('Error withdrawing from savings goal', err);
     res.status(500).json({ error: 'Failed to withdraw' });
   }
 }

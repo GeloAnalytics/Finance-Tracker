@@ -3,6 +3,7 @@ import pool from '../db/connection';
 import { generateAdvisorResponse } from '../services/advisor-engine';
 import { getToday } from '../utils/dates';
 import { userIdOf } from '../utils/user';
+import { reportError } from '../utils/error-report';
 
 // POST /api/advisor/chat
 export async function chat(req: Request, res: Response) {
@@ -30,7 +31,7 @@ export async function chat(req: Request, res: Response) {
 
     res.json({ role: 'advisor', content: response });
   } catch (err: any) {
-    console.error('Error in advisor chat:', err.message);
+    reportError('Error in advisor chat', err);
     res.status(500).json({ error: 'Failed to process message' });
   }
 }
@@ -50,7 +51,7 @@ export async function getHistory(req: Request, res: Response) {
     );
     res.json(result.rows);
   } catch (err: any) {
-    console.error('Error fetching chat history:', err.message);
+    reportError('Error fetching chat history', err);
     res.status(500).json({ error: 'Failed to fetch chat history' });
   }
 }
@@ -61,7 +62,7 @@ export async function clearHistory(req: Request, res: Response) {
     await pool.query('DELETE FROM chat_messages WHERE user_id = $1', [userIdOf(req)]);
     res.json({ message: 'Chat history cleared' });
   } catch (err: any) {
-    console.error('Error clearing chat history:', err.message);
+    reportError('Error clearing chat history', err);
     res.status(500).json({ error: 'Failed to clear history' });
   }
 }

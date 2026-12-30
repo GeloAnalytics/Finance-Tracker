@@ -9,6 +9,7 @@ import { initCalculator } from './calculator.js';
 import { isDemoMode, enterDemoMode, exitDemoMode } from './demo/demo-state.js';
 import { escapeHtml } from './utils/sanitize.js';
 import { setupNativeShell } from './platform.js';
+import { watchForBrowserErrors } from './error-report.js';
 import { watchForUpdates } from './update-notice.js';
 import { hydrateIcons, icon, IconName } from './icons.js';
 
@@ -27,6 +28,8 @@ export const showToast = (message: string, type: 'success' | 'error' | 'info' = 
   // Errors stay a little longer.
   setTimeout(() => toast.remove(), type === 'error' ? 5000 : 3500);
 };
+
+watchForBrowserErrors();
 
 // Register Routes. Each page's code (and libraries such as the chart on the
 // dashboard) downloads the first time the page opens, not with the first screen.

@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { isUsableCategory } from '../services/categories';
 import { userIdOf } from '../utils/user';
+import { reportError } from '../utils/error-report';
 
 /** Refuses a category_id that belongs to another account. Run after validation. */
 export async function requireOwnCategory(req: Request, res: Response, next: NextFunction) {
@@ -12,7 +13,7 @@ export async function requireOwnCategory(req: Request, res: Response, next: Next
     }
     next();
   } catch (err: any) {
-    console.error('Error checking category:', err.message);
+    reportError('Error checking category', err);
     res.status(500).json({ error: 'Failed to check the category' });
   }
 }
