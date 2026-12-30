@@ -110,6 +110,7 @@ const liveApi = {
     request<{ reserve: Reserve; transaction: Transaction }>(`/reserves/${id}/spend`, { method: 'POST', body: JSON.stringify({ amount, ...details }) }),
 
   // Advisor
+  getAdvisorStatus: () => request<{ enabled: boolean }>('/advisor/status'),
   sendMessage: (message: string) => request<ChatMessage>('/advisor/chat', { method: 'POST', body: JSON.stringify({ message }) }),
   getChatHistory: () => request<ChatMessage[]>('/advisor/history'),
   clearChatHistory: () => request<{ message: string }>('/advisor/history', { method: 'DELETE' }),

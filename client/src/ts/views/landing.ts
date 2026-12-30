@@ -11,7 +11,6 @@ const FEATURES: { icon: IconName; title: string; desc: string }[] = [
   { icon: 'bills', title: 'Bills and shopping', desc: 'See what is due, and record the expense in one tap when you pay.' },
   { icon: 'debts', title: 'Debt payoff', desc: 'Snowball and avalanche plans with time and total interest to be debt-free.' },
   { icon: 'savings', title: 'Savings goals', desc: 'Add to your goals and work out what to set aside each month.' },
-  { icon: 'advisor', title: 'Advisor', desc: 'Ask questions and get answers that take your own figures into account.' },
 ];
 
 export function renderLandingScreen(handlers: LandingHandlers): void {
