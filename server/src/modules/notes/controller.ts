@@ -7,6 +7,14 @@ export const MAX_FILE_BYTES = 3 * 1024 * 1024;
 export const MAX_ACCOUNT_BYTES = 50 * 1024 * 1024;
 export const MAX_FILES_PER_NOTE = 12;
 
+// Anyone can create an account, so the per-account limit alone does not stop
+// files filling the database. This caps what all accounts hold together.
+const DEFAULT_TOTAL_MB = 200;
+export function maxTotalBytes(): number {
+  const configured = Number(process.env.MAX_TOTAL_FILE_MB);
+  return (configured > 0 ? configured : DEFAULT_TOTAL_MB) * 1024 * 1024;
+}
+
 // The bytes are left out; they are fetched one file at a time.
 const ATTACHMENT_COLUMNS = 'id, note_id, name, mime_type, size, created_at';
 
@@ -119,16 +127,21 @@ export async function addAttachment(req: Request, res: Response) {
     const usage = await pool.query(
       `SELECT EXISTS (SELECT 1 FROM notes WHERE id = $1 AND user_id = $2) AS owned,
               (SELECT COUNT(*) FROM note_attachments WHERE note_id = $1 AND user_id = $2) AS files,
-              (SELECT COALESCE(SUM(size), 0) FROM note_attachments WHERE user_id = $2) AS bytes`,
+              (SELECT COALESCE(SUM(size), 0) FROM note_attachments WHERE user_id = $2) AS bytes,
+              (SELECT COALESCE(SUM(size), 0) FROM note_attachments) AS total`,
       [req.params.id, userId]
     );
-    const { owned, files, bytes } = usage.rows[0];
+    const { owned, files, bytes, total } = usage.rows[0];
     if (!owned) return res.status(404).json({ error: 'Note not found' });
     if (Number(files) >= MAX_FILES_PER_NOTE) {
       return res.status(400).json({ error: `A note holds up to ${MAX_FILES_PER_NOTE} files` });
     }
     if (Number(bytes) + data.length > MAX_ACCOUNT_BYTES) {
       return res.status(400).json({ error: 'Your notes have reached 50 MB of files. Remove some to add more.' });
+    }
+    if (Number(total) + data.length > maxTotalBytes()) {
+      console.warn('File storage limit reached; uploads are being refused. Raise MAX_TOTAL_FILE_MB or free up space.');
+      return res.status(400).json({ error: 'File storage for this site is full, so this file was not saved. Your note text still saves.' });
     }
 
     // Adding a file is editing the note.

@@ -55,6 +55,7 @@ export function renderLoginScreen(onSuccess: (user: User) => void, initialTab: '
             </div>
             <p id="register-error" class="form-error hidden" role="alert"></p>
             <button type="submit" class="btn btn-primary btn-lg btn-block" id="register-submit">Create account</button>
+            <p class="form-hint">Before you sign up, read <a href="/privacy.html" target="_blank" rel="noopener">what is stored and who can see it</a>.</p>
           </form>
         </div>
       </section>

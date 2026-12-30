@@ -514,6 +514,13 @@ async function notesAndPlanner() {
   assert.equal((await upload(headers, note.id, Buffer.alloc(3 * 1024 * 1024 + 1))).status, 413);
   assert.equal((await upload(headers, 99999999, file)).status, 404);
 
+  // All accounts together: a tiny limit refuses even a small file.
+  process.env.MAX_TOTAL_FILE_MB = '0.000001';
+  const full = await upload(headers, note.id, file);
+  delete process.env.MAX_TOTAL_FILE_MB;
+  assert.equal(full.status, 400, 'the site-wide file limit is enforced');
+  assert.match(full.body.error, /storage for this site is full/);
+
   let notes = await call('get', '/notes');
   assert.deepEqual(notes.map(n => n.title), ['Lease', 'Second'], 'adding a file counts as editing');
   assert.equal(notes[0].attachments.length, 1);

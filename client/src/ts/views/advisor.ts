@@ -28,7 +28,7 @@ export const renderAdvisor = async () => {
         </form>
         <p class="form-hint">${isDemoMode()
           ? 'Demo answers are built in and stay on this device.'
-          : 'To answer, your question and a summary of your finances are sent to Google Gemini.'}</p>
+          : 'To answer, your question and a summary of your finances are sent to Google Gemini. <a href="/privacy.html">Privacy</a>'}</p>
       </div>
     </div>
   `;

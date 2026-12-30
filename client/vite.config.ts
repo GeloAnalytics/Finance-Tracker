@@ -13,5 +13,7 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    // The privacy page is its own page, readable without signing in.
+    rollupOptions: { input: ['index.html', 'privacy.html'] },
   },
 });
