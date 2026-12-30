@@ -48,6 +48,7 @@ cd server && npm run build && DB_NAME=financewise_smoke npm run test:db
 | `DB_CA_CERT` or `DB_SSL_REJECT_UNAUTHORIZED=true` | recommended | Without one, the database certificate is **not** verified. Providers with their own CA (such as Supabase) need `DB_CA_CERT` |
 | `ADMIN_EMAIL`, `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH` | optional | Developer account, created on first start |
 | `GEMINI_API_KEY` | optional | Enables the advisor. It uses `gemini-3.5-flash-lite` and falls back to `gemini-3.6-flash`; `GEMINI_MODEL` sets a different first choice |
+| `ADVISOR_EMAILS` | for the advisor | Comma-separated emails of the accounts that may use the advisor. In production an empty list turns it off for everyone |
 | `CLIENT_ORIGIN` | custom domain | Extra origins allowed to call the API |
 | `COOKIE_SAMESITE` | rarely | `lax` (default on Vercel), `strict` or `none` (default on other production hosts, where the web app and API are on different sites) |
 
